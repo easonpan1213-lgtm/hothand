@@ -72,11 +72,13 @@ table{border-collapse:collapse;width:100%;font-size:15px}th,td{padding:10px 4px;
 #stage{position:relative;overflow:hidden;touch-action:none}#stage video,#stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}#stage .court{position:absolute;inset:0;margin:auto;max-height:100%;width:100%;height:100%;border-radius:0}
 #loupe{position:absolute!important;width:150px!important;height:150px!important;inset:10px auto auto 10px!important;border-radius:50%;border:3px solid #fff;background:#000}
 #msg{position:absolute;left:10px;right:10px;bottom:12px;margin:auto;width:fit-content;max-width:calc(100% - 20px);background:#0b0c0eeb;border-radius:14px;padding:9px 18px;font-size:15px;text-align:center}
-#side{padding:12px 14px;display:grid;align-content:end}#score{display:flex;gap:20px;align-items:baseline}#score b{font-size:64px}#score .p{color:#ff7a45}#last{min-height:46px;display:flex;gap:8px 10px;align-items:center;flex-wrap:wrap;font-size:15px;margin:6px 0 12px}#last button{min-height:44px;padding:4px 16px;font-size:14px}
+.qr{display:block;width:min(100%,300px);margin:10px auto;background:#fff;border-radius:12px;overflow:hidden}.qr svg,#duoQR svg{display:block;width:100%;height:auto}#stage:has(#duoQR){container-type:size}#duoQR{position:absolute;inset:0;display:grid;place-items:center;background:#0b0c0e}#duoQR svg{width:min(94cqw,94cqh,460px);border-radius:12px}
+.side #runBox,.side #calBox,.side #bCal,.side #bVoice,.side #bSnd,.side #bDuo{display:none}
+#side{padding:12px 14px;display:grid;align-content:end;overflow:auto}#score{display:flex;gap:20px;align-items:baseline}#score b{font-size:64px}#score .p{color:#ff7a45}#last{min-height:46px;display:flex;gap:8px 10px;align-items:center;flex-wrap:wrap;font-size:15px;margin:6px 0 12px}#last button{min-height:44px;padding:4px 16px;font-size:14px}
 .mm{display:grid;grid-template-columns:1fr 1fr;gap:10px}.mm button{font-size:18px}#bIn{background:#ff6b30;color:#0b0c0e}#bOut{background:#3a414c}.manual .mm button{min-height:92px;font-size:28px;border-radius:24px}
 .ctl{display:flex;gap:8px;margin-top:10px}.ctl button{flex:1 1 auto;white-space:nowrap;padding:8px 9px;font-size:15px}#bEnd,#calOk{background:#f5f6f7;color:#0b0c0e}
 @media(min-aspect-ratio:1/1){#live{grid-template:auto minmax(0,1fr)/minmax(0,1fr) minmax(240px,26vw)}#live .bar1{grid-column:1/3}#side{align-content:safe center;overflow:auto}#score{flex-wrap:wrap;gap:0 18px}}
-@media(max-height:480px){#score b{font-size:44px}#side{padding:4px 12px}#live .bar1{padding:5px 12px}#last{margin:2px 0 6px;min-height:0}.manual .mm button{min-height:54px;font-size:20px}}
+@media(max-height:480px){.pairing{font-size:13px;line-height:1.4}.pairing .qr{width:184px;margin:6px auto}#rDuoP{display:none}#score b{font-size:44px}#side{padding:4px 12px}#live .bar1{padding:5px 12px}#last{margin:2px 0 6px;min-height:0}.manual .mm button{min-height:54px;font-size:20px}}
 #player{padding:0;background:#000;width:min(980px,calc(100vw - 16px))}#player .pv{position:relative;aspect-ratio:16/9}#player video,#player canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}#player .ctl{padding:4px 12px 12px;flex-wrap:wrap}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
@@ -86,5 +88,5 @@ table{border-collapse:collapse;width:100%;font-size:15px}th,td{padding:10px 4px;
 <dialog id="dlg"></dialog><dialog id="player"></dialog>
 <input id="pick" type="file" accept="video/*" hidden><input id="bak" type="file" accept=".json,application/json" hidden>
 <div id="tip" hidden></div><div id="toast" role="status" hidden></div>
-<script src="vision.js"></script><script src="charts.js"></script><script src="pose.js"></script><script src="moves.js"></script><script src="demo.js"></script><script src="store.js"></script><script src="live.js"></script><script src="app.js"></script>
+<script src="vision.js"></script><script src="charts.js"></script><script src="pose.js"></script><script src="moves.js"></script><script src="demo.js"></script><script src="store.js"></script><script src="duo.js"></script><script src="live.js"></script><script src="app.js"></script>
 </body></html>

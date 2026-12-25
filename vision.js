@@ -669,5 +669,5 @@ const Vision = (() => {
     const good = hit > .76 && power > 7, c = good ? best[1] : pose(12.425, 1.5, 0, 0, 1); if (!c) return null;
     return { good, hit, power, score: best[2], cam: c, rim: good ? [-1, 1].map(s => view(c, w, h, s * RIM / 2 * Math.cos(c[4]), s * RIM / 2 * Math.sin(c[4]), 3.05).slice(0, 2)) : rim, lane: [[-l, B], [l, B], [l, F], [-l, F]].map(p => view(c, w, h, p[0], p[1], 0).slice(0, 2)) };
   }
-  return { Detector, homography, project, guessLane, solveCamera, view, fitArc, findHoop, alignCourt };
+  return { Detector, homography, project, guessLane, solveCamera, view, fitArc, findHoop, alignCourt, solve };
 })();
