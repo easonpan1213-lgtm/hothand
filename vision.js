@@ -722,7 +722,10 @@ const Vision = (() => {
       // 籃框是孤立的一小條紅色；油漆區、布條、看板的上下左右還會有紅色。允許一邊有（支架或籃板方框）
       const ra = [reds(cx - .7 * L, cx + .7 * L, y - 1.3 * L, y - .35 * L), reds(cx - .7 * L, cx + .7 * L, g.y1 + .9 * L, g.y1 + 1.7 * L), reds(g.x0 - 1.1 * L, g.x0 - .3 * L, y - .3 * L, y + .5 * L), reds(g.x1 + .3 * L, g.x1 + 1.1 * L, y - .3 * L, y + .5 * L)].sort((a, b) => a - b);
       const alone = Math.max(.12, 1 - 4 * (ra[0] + ra[1] + ra[2])) * (y < .52 * h ? 1 : Math.max(.3, 1 - 4 * (y / h - .52))); // 籃框高過鏡頭，不會在畫面下方
-      if (alone < .2 && !near) continue;
+      // 計時器的紅框、紅色上衣：橫條兩端往下或往上還有紅色，或正下方、正上方整片都是紅的。籃網上半部偶爾也是紅的，所以中間放寬一點
+      const ends = (y0, y1) => Math.min(reds(g.x0 - .1 * L, g.x0 + .15 * L, y0, y1), reds(g.x1 - .15 * L, g.x1 + .1 * L, y0, y1)), cut = (v, lo, k) => Math.max(.15, 1 - k * Math.max(0, v - lo));
+      const solid = cut(Math.max(ends(y + .3 * L, y + .8 * L), ends(y - .8 * L, y - .3 * L)), .15, 2.5) * cut(reds(cx - .35 * L, cx + .35 * L, y + .25 * L, y + .65 * L), .45, 4) * cut(reds(cx - .35 * L, cx + .35 * L, y - .65 * L, y - .25 * L), .35, 3);
+      if (alone * solid < .2 && !near) continue;
       const up = flat(cx - .7 * L, cx + .7 * L, y - 1.5 * L, y - .5 * L), dn = flat(cx - .35 * L, cx + .35 * L, g.y1 + 2, y + .75 * L);
       // 籃網：框的正下方有偏白的網線，比兩旁亮；籃框本身是很飽和的橘紅色
       const net = pale(cx - .32 * L, cx + .32 * L, g.y1 + 2, y + .75 * L) - Math.max(pale(cx - 1.25 * L, cx - .7 * L, g.y1 + 2, y + .75 * L), pale(cx + .7 * L, cx + 1.25 * L, g.y1 + 2, y + .75 * L));
@@ -730,7 +733,7 @@ const Vision = (() => {
       const hue = Math.min(1, sat) ** 1.5;
       // 白牆或透明籃板前的白網不會比兩旁亮，改看網線的紋理
       const side = Math.min(flat(g.x0 - 1.1 * L, g.x0 - .4 * L, g.y1 + 2, y + .75 * L)[1], flat(g.x1 + .4 * L, g.x1 + 1.1 * L, g.y1 + 2, y + .75 * L)[1]), web = .25 + Math.max(0, Math.min(1, net / 45), .8 * Math.min(1, (dn[1] - side) / 9));
-      let s = 1.7 * alone * Math.exp(-(((cx / w - .5) / .45) ** 2)) * Math.exp(-((Math.log(L / w / .03) / .75) ** 2)) * (.4 + .6 * up[0]) * hue * web;
+      let s = 1.7 * alone * solid * (net < -45 ? .4 : 1) * Math.exp(-(((cx / w - .5) / .45) ** 2)) * Math.exp(-((Math.log(L / w / .03) / .75) ** 2)) * (.4 + .6 * up[0]) * hue * web;
       if (near) s = (.4 + up[0]) * (.2 + hue) * web * Math.exp(-((Math.hypot(cx - near[0], y - near[1]) / (w * .025)) ** 2));
       out.push({ rim: [[g.x0, y], [g.x1, y]], L, s, f: [up[0], dn[1], net, sat, alone, side] });
     }
@@ -738,10 +741,10 @@ const Vision = (() => {
     if (!out.length) return null;
     // 籃板上的方框也是橘紅色：同一直線上取最下面、下方有籃網的那條
     let b = out[0];
-    for (const q of out) { const c0 = (b.rim[0][0] + b.rim[1][0]) / 2, c1 = (q.rim[0][0] + q.rim[1][0]) / 2, dy = q.rim[0][1] - b.rim[0][1]; if (Math.abs(c0 - c1) < .4 * b.L && dy > 0 && dy < 1.4 * b.L && q.L > .64 * b.L && q.s > .25 * b.s) b = { ...q, s: Math.max(q.s, b.s) }; }
+    for (const q of out) { const c0 = (b.rim[0][0] + b.rim[1][0]) / 2, c1 = (q.rim[0][0] + q.rim[1][0]) / 2, dy = q.rim[0][1] - b.rim[0][1]; if (dy > 0 && q.L > .64 * b.L && q.s > .25 * b.s && (Math.abs(c0 - c1) < .4 * b.L && dy < 1.4 * b.L || Math.abs(c0 - c1) < .7 * b.L && dy < 2.3 * b.L && q.f[2] > b.f[2] + 20 && q.s > .5 * b.s)) b = { ...q, s: Math.max(q.s, b.s) }; }
     // 細籃框每一列的長度差很多：同一個籃框取最寬的那條，寬度才準
     for (const q of out) if (q.L > b.L && q.L < 1.8 * b.L && q.s > .3 * b.s && Math.abs(q.rim[0][1] - b.rim[0][1]) < .35 * q.L && q.rim[0][0] < b.rim[0][0] + .25 * b.L && q.rim[1][0] > b.rim[1][0] - .25 * b.L) b = { ...q, s: b.s };
-    const o = out.find(q => Math.abs(q.rim[0][0] - b.rim[0][0]) > b.L * 1.5 || Math.abs(q.rim[0][1] - b.rim[0][1]) > b.L * 2);
+    const o = out.find(q => Math.abs(q.rim[0][0] - b.rim[0][0]) > b.L * 1.5 || Math.abs(q.rim[0][1] - b.rim[0][1]) > b.L * 1.3);
     const net = ring(px, w, h, b.rim, red);
     return { rim: net || b.rim, web: !!net && b.f[3] > .5, hoop: !!net && b.f[3] > .5 || b.s > .45 && b.f[4] > .85, score: b.s, sure: b.s > .35 && (!o || b.s > o.s * 1.5) };
   }

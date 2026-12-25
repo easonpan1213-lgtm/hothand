@@ -128,7 +128,7 @@ const Live = (() => {
   async function lock(f, a, W, H) {
     const l = L; if (L.began && !f.tap && L.seen.length > 1 && !a?.good) { const wide = q => q.rim[1][0] - q.rim[0][0], k = Math.max(...L.seen.slice(-3).map(wide)) / wide(f); if (k > 1 && k < 1.5) { const m = (f.rim[0][0] + f.rim[1][0]) / 2; f = { ...f, rim: f.rim.map(p => [m + (p[0] - m) * k, p[1]]) }; } } // 影格模糊時籃框會量得偏窄
     if (L.src === 'file' && !L.began) { L.step = 'find'; clearTimeout(L.ft); const r = await rewind(f, a, W, H); if (L !== l || !r || L.step !== 'find') return; [, a] = r; f = { ...r[0], tap: f.tap }; }
-    const n = p => [p[0] / W, p[1] / H]; L.tier = tierOf(a, W, H); L.rim = (L.tier === 'basic' ? f.rim : a.rim).map(n); L.lane = L.tier === 'basic' ? null : a.lane.map(n); L.calibrated = true; L.lockT = performance.now(); L.step = 'ready'; L.acam = a?.good ? a.cam : null; L.web = !!f.web; if (a?.good || f.tap || f.hoop) L.sure = true;
+    const n = p => [p[0] / W, p[1] / H]; L.tier = tierOf(a, W, H); L.rim = (L.tier === 'basic' ? f.rim : a.rim).map(n); L.lane = L.tier === 'basic' ? null : a.lane.map(n); L.calibrated = true; L.lockT = performance.now(); L.step = 'ready'; L.acam = a?.good ? a.cam : null; L.web = !!f.web; if (a?.good || f.tap || f.hoop && f.rim[1][0] - f.rim[0][0] > W * .017) L.sure = true;
     if (L.tier === 'basic' && L.est) guess(L.est);
     if (L.src === 'file' && !L.began) {
       if (!Pose.ready) { say(_('Preparing form analysis…', '準備姿勢分析中…')); await Promise.race([Pose.load().catch(() => {}), new Promise(r => setTimeout(r, 15000))]); } }
