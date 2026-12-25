@@ -722,9 +722,9 @@ const Vision = (() => {
       // 籃框是孤立的一小條紅色；油漆區、布條、看板的上下左右還會有紅色。允許一邊有（支架或籃板方框）
       const ra = [reds(cx - .7 * L, cx + .7 * L, y - 1.3 * L, y - .35 * L), reds(cx - .7 * L, cx + .7 * L, g.y1 + .9 * L, g.y1 + 1.7 * L), reds(g.x0 - 1.1 * L, g.x0 - .3 * L, y - .3 * L, y + .5 * L), reds(g.x1 + .3 * L, g.x1 + 1.1 * L, y - .3 * L, y + .5 * L)].sort((a, b) => a - b);
       const alone = Math.max(.12, 1 - 4 * (ra[0] + ra[1] + ra[2])) * (y < .52 * h ? 1 : Math.max(.3, 1 - 4 * (y / h - .52))); // 籃框高過鏡頭，不會在畫面下方
-      // 計時器的紅框、紅色上衣：橫條兩端往下或往上還有紅色，或正下方、正上方整片都是紅的。籃網上半部偶爾也是紅的，所以中間放寬一點
+      // 計時器的紅框、紅色上衣：橫條兩端往下還有紅色，或正下方、正上方整片都是紅的。兩端往上不能算，籃板方框的兩邊就在那裡；籃網上半部偶爾也是紅的，所以中間放寬一點
       const ends = (y0, y1) => Math.min(reds(g.x0 - .1 * L, g.x0 + .15 * L, y0, y1), reds(g.x1 - .15 * L, g.x1 + .1 * L, y0, y1)), cut = (v, lo, k) => Math.max(.15, 1 - k * Math.max(0, v - lo));
-      const solid = cut(Math.max(ends(y + .3 * L, y + .8 * L), ends(y - .8 * L, y - .3 * L)), .15, 2.5) * cut(reds(cx - .35 * L, cx + .35 * L, y + .25 * L, y + .65 * L), .45, 4) * cut(reds(cx - .35 * L, cx + .35 * L, y - .65 * L, y - .25 * L), .35, 3);
+      const solid = cut(ends(y + .3 * L, y + .8 * L), .15, 2.5) * cut(reds(cx - .35 * L, cx + .35 * L, y + .25 * L, y + .65 * L), .45, 4) * cut(reds(cx - .35 * L, cx + .35 * L, y - .65 * L, y - .25 * L), .35, 3);
       if (alone * solid < .2 && !near) continue;
       const up = flat(cx - .7 * L, cx + .7 * L, y - 1.5 * L, y - .5 * L), dn = flat(cx - .35 * L, cx + .35 * L, g.y1 + 2, y + .75 * L);
       // 籃網：框的正下方有偏白的網線，比兩旁亮；籃框本身是很飽和的橘紅色
