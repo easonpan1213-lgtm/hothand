@@ -715,7 +715,7 @@ const Vision = (() => {
         if (hop > 0 && skip(all[hop].t, lift ? 1 : .55)) near = o.box = null;
         let f = near ? run(near) : g;
         // 整段都看得到、又很像拋物線時，推回去的出手位置比認人還準：人站的地方差太多就是認錯人
-        if (near && g && g.err < 3 && g.gap < .35 && g.span > .4) {
+        if (near && g && g.err < 3 && g.gap < .35 && g.span > .4 && Math.abs(g.rel[0]) < this.half + 1.5 && g.rel[1] > -1.4 && g.rel[1] < 11) {
           const lim = 1 + g.err / 4, ok = s.who.map(q => ({ q, c: spot(q) })).filter(v => v.c && off(v.c, g.rel) < lim).sort((a, b) => off(a.c, g.rel) - off(b.c, g.rel))[0];
           if (off(near, g.rel) > lim) { if (ok) { near = ok.c; s.feet = ok.q; o.box = ok.q.box; f = run(near); } else { near = null; f = g; if (off(s.who.map(spot).find(Boolean), g.rel) > 2.5) o.box = null; } }
         }
