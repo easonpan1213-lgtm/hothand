@@ -112,7 +112,7 @@ const Live = (() => {
 
   // ---- 自動對準：找籃框，再讓球場線貼合地上的白線 ----
   function find(t) {
-    L.step = 'find'; L.run = false; L.tries = 0; L.seen = []; L.maybe = null; L.rim = L.lane = null; L.det = null; $('#calBox').hidden = true; if (!L.side) $('#readyBox').hidden = true; $('#runBox').hidden = !L.began; $('#bCal').hidden = true;
+    L.step = 'find'; L.run = false; L.tries = 0; L.seen = []; L.spotted = L.maybe = null; L.rim = L.lane = null; L.det = null; $('#calBox').hidden = true; if (!L.side) $('#readyBox').hidden = true; $('#runBox').hidden = !L.began; $('#bCal').hidden = true;
     if (L.src === 'file' && L.began) $('#vid').pause();
     say(t || _('Looking for the hoop…', '正在找籃框…')); clearTimeout(L.ft); L.ft = setTimeout(seek, L.src === 'camera' ? 700 : L.began ? 250 : 60);
   }
@@ -120,10 +120,11 @@ const Live = (() => {
     const W = 960, H = Math.round(960 / L.asp), c = L.fc ||= document.createElement('canvas'); c.width = W; c.height = H;
     const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(L.el, 0, 0, W, H); return [x.getImageData(0, 0, W, H).data, W, H];
   }
-  // 依對準結果判斷這個位置測得到什麼。角度太側或太近時，只相信命中判斷
+  // 依對準結果判斷這個位置測得到什麼。禁區幾乎沒入鏡或太近時，只相信命中判斷
   function tierOf(a, W, H) {
     if (!a?.good) return 'basic'; const c = a.cam, vis = a.lane.filter(p => p[0] > 0 && p[0] < W && p[1] > 0 && p[1] < H).length, yaw = Math.abs(c[4]);
-    if (Math.hypot(c[0], c[1]) < 9 || vis < 3) return 'basic'; return yaw < .5 ? 'full' : yaw < 1.1 ? 'wing' : 'spots';
+    const far = Math.hypot(c[0], c[1]);
+    if (far < 6 || vis < 2) return 'basic'; return yaw < .5 && far > 9 && vis > 2 ? 'full' : yaw < 1.1 ? 'wing' : 'spots';
   }
   // 匯入的影片要從頭開始看，但對準時用的是後面的畫面：手持只差一點就平移，轉動或剪接過就重找，開頭還沒拍到籃框就跳到看得到的地方
   async function rewind(f, a, W, H) {
@@ -132,14 +133,15 @@ const Live = (() => {
     for (let t = 0; t < end && t < 20; t += .4, n++) {
       await go(t); if (L?.step !== 'find') return null; const [px] = grab(), g = Vision.findHoop(px, W, H, c); if (g) weak++;
       if (g?.hoop) { const d = [(g.rim[0][0] + g.rim[1][0]) / 2 - c[0], (g.rim[0][1] + g.rim[1][1]) / 2 - c[1]]; if (Math.hypot(...d) > 2.5) for (const p of new Set([...f.rim, ...(a?.rim || []), ...(a?.lane || [])])) { p[0] += d[0]; p[1] += d[1]; } return [f, a]; }
-      const q = Vision.findHoop(px, W, H); if (q?.sure && q.hoop) { let b = align(px, W, H, q.rim); if (!b?.good) b = align(px, W, H, q.rim, true); return [q, b]; } if (f.tap) break;
+      const q = Vision.findHoop(px, W, H); if (q?.sure && q.hoop) return [q, align(px, W, H, q.rim)]; if (f.tap) break;
     }
     await go(f.tap || weak > n / 2 ? 0 : end); return [f, a];
   }
   async function lock(f, a, W, H) {
     const l = L; if (L.began && !f.tap && L.seen.length > 1 && !a?.good) { const wide = q => q.rim[1][0] - q.rim[0][0], k = Math.max(...L.seen.slice(-3).map(wide)) / wide(f); if (k > 1 && k < 1.5) { const m = (f.rim[0][0] + f.rim[1][0]) / 2; f = { ...f, rim: f.rim.map(p => [m + (p[0] - m) * k, p[1]]) }; } } // 影格模糊時籃框會量得偏窄
     if (L.src === 'file' && !L.began) { L.step = 'find'; clearTimeout(L.ft); const r = await rewind(f, a, W, H); if (L !== l || !r || L.step !== 'find') return; [, a] = r; f = { ...r[0], tap: f.tap }; }
-    const n = p => [p[0] / W, p[1] / H]; L.tier = tierOf(a, W, H); L.rim = (L.tier === 'basic' ? f.rim : a.rim).map(n); L.lane = L.tier === 'basic' ? null : a.lane.map(n); L.calibrated = true; L.lockT = performance.now(); L.step = 'ready'; L.acam = a?.good ? a.cam : null; L.web = !!f.web; if (a?.good || f.tap || f.hoop) L.sure = true;
+    if (a?.good && !L.s.shots.length) L.s.court = a.court;
+    const n = p => [p[0] / W, p[1] / H]; L.tier = tierOf(a, W, H); L.rim = (L.tier === 'basic' ? f.rim : a.rim).map(n); L.lane = L.tier === 'basic' ? null : a.lane.map(n); L.calibrated = true; L.lockT = performance.now(); L.step = 'ready'; L.acam = a?.good ? a.cam : null; L.web = !!f.web; if (a?.good || f.tap || f.hoop && f.rim[1][0] - f.rim[0][0] > W * .017) L.sure = true;
     if (L.tier === 'basic' && L.est) guess(L.est);
     if (L.src === 'file' && !L.began) {
       if (!Pose.ready) { say(_('Preparing form analysis…', '準備姿勢分析中…')); await Promise.race([Pose.load().catch(() => {}), new Promise(r => setTimeout(r, 15000))]); } }
@@ -147,7 +149,7 @@ const Live = (() => {
   }
   // 測不到站位時，使用者可以選擇推估：先告訴我們鏡頭大概在哪裡
   function guess(spot) {
-    const [px, W, H] = grab(), a = Vision.alignCourt(px, W, H, L.rim.map(p => [p[0] * W, p[1] * H]), COURTS[L.s.court], false, spot);
+    const [px, W, H] = grab(), a = align(px, W, H, L.rim.map(p => [p[0] * W, p[1] * H]), spot);
     L.est = spot; L.tier = 'est'; L.lane = null; L.cam = a?.good ? a.cam : null; if (L.cam) L.rim = a.rim.map(p => [p[0] / W, p[1] / H]);
   }
   function askSpot() {
@@ -183,12 +185,26 @@ const Live = (() => {
     const has = k => TIER[t].includes(k) || Duo.can(k);
     const head = { full: ['Great spot. It tracks everything.', '位置很好，全部都測得到'], wing: ['Good spot. Everything but form.', '位置不錯，除了姿勢都測得到'], spots: ['Tracks makes, shot spots, moves and dribbles', '測得到命中、站位、動作和運球'], est: ['Makes are tracked. Shot spots are estimated.', '命中會實測，投籃點用推估'], basic: ['This spot tracks makes, misses and dribbles', '這個位置測得到命中、沒進和運球'] }[t];
     const warn = R < 14 ? _('The hoop is very small in frame, so some shots may be missed. Move closer or use the 1x lens.', '籃框在畫面裡太小，有些球可能追不到。請靠近一點，或用 1 倍鏡頭。') : top < 5 ? _('There’s little room above the hoop, so high shots may be missed. Tilt up or move back.', '籃框上方空間太少，高弧度的球可能會漏掉。請往上仰或往後退。') : '';
-    b.innerHTML = `<h2>${Duo.on ? _('Two phones are ready', '兩台都準備好了') : _(...head)}</h2><ul class="can">${Object.entries(CAN).map(([k, n]) => `<li class="${has(k) ? 'y' : 'n'}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="${has(k) ? 'M4 10.5l4 4 8-9' : 'M5 5l10 10M15 5L5 15'}"/></svg>${_(...n)}${t === 'est' && k === 'spots' ? _(' (estimated)', '（推估）') : ''}<span class="vh">${has(k) ? _(': yes', '：可以') : _(': no', '：不行')}</span></li>`).join('')}</ul>${warn ? `<p class="warn">${warn}</p>` : ''}${t === 'basic' ? `<div class="est"><p>${_('Want shot spots anyway? They can be estimated from how near or far the ball looks and where you are relative to the hoop.', '還是想要投籃點嗎？可以用球看起來的遠近，和你相對籃框的位置來推估。')}</p><button id="rEst">${_('Estimate my spots', '推估投籃點')}</button></div>` : t === 'est' ? `<div class="est"><p>${_('Expect spots to be off by about half a metre to a metre. They get better after your first few shots.', '投籃點大約會差半公尺到一公尺，投幾球之後會更準。')}</p><div class="ctl"><button id="rEst">${_('Move camera spot', '改鏡頭位置')}</button><button id="rNo">${_('Don’t estimate', '不要推估')}</button></div></div>` : ''}${t === 'full' ? '' : `<p class="mut sm">${_('To track everything, set the camera at half court facing the hoop, with the whole paint and its lines in frame.', '想測到全部，請把鏡頭放在中線正對籃框，並拍到整個禁區和地上的線。')}</p>`}${L.src === 'camera' && Duo.on ? Duo.card() : ''}${L.src === 'demo' ? `<p class="mut sm">${_('This is a simulated gym. Tap Finish after a few shots.', '這是模擬畫面。看幾球後按「結束」。')}</p>` : ''}
+    b.innerHTML = `<h2>${Duo.on ? _('Two phones are ready', '兩台都準備好了') : _(...head)}</h2><ul class="can">${Object.entries(CAN).map(([k, n]) => `<li class="${has(k) ? 'y' : 'n'}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="${has(k) ? 'M4 10.5l4 4 8-9' : 'M5 5l10 10M15 5L5 15'}"/></svg>${_(...n)}${t === 'est' && k === 'spots' ? _(' (estimated)', '（推估）') : ''}<span class="vh">${has(k) ? _(': yes', '：可以') : _(': no', '：不行')}</span></li>`).join('')}</ul>${warn ? `<p class="warn">${warn}</p>` : ''}${t === 'basic' ? `<div class="est"><p>${_('Want shot spots and heat zones? If you can see the whole paint, tap Adjust and drag the dots to its corners. Otherwise they can be estimated.', '想要投籃點和熱區嗎？看得到整個禁區的話，按「手動調整」把點拖到四個角最準。看不到的話，可以用推估的。')}</p><button id="rEst">${_('Estimate my spots', '推估投籃點')}</button></div>` : t === 'est' ? `<div class="est"><p>${_('Expect spots to be off by about half a metre to a metre. They get better after your first few shots.', '投籃點大約會差半公尺到一公尺，投幾球之後會更準。')}</p><div class="ctl"><button id="rEst">${_('Move camera spot', '改鏡頭位置')}</button><button id="rNo">${_('Don’t estimate', '不要推估')}</button></div></div>` : ''}${t === 'full' ? '' : `<p class="mut sm">${_('To track everything, set the camera at half court facing the hoop, with the whole paint and its lines in frame.', '想測到全部，請把鏡頭放在中線正對籃框，並拍到整個禁區和地上的線。')}</p>`}${L.src === 'camera' && Duo.on ? Duo.card() : ''}${L.src === 'demo' ? `<p class="mut sm">${_('This is a simulated gym. Tap Finish after a few shots.', '這是模擬畫面。看幾球後按「結束」。')}</p>` : ''}
     <button class="pri" id="rGo">${_('Start', '開始')}</button><div class="ctl"><button id="rRe">${_('Check again', '重新檢查')}</button><button id="rFix">${_('Adjust', '手動調整')}</button></div>${L.src === 'camera' && !Duo.on ? Duo.card() : ''}`;
     $('#rGo').onclick = startRun; if ($('#rDuo')) $('#rDuo').onclick = Duo.pair; if ($('#rEst')) $('#rEst').onclick = askSpot; if ($('#rNo')) $('#rNo').onclick = () => { L.est = L.cam = null; L.tier = 'basic'; ready(); };
     $('#rRe').onclick = () => find(); $('#rFix').onclick = () => { L.step = 'rim'; calUI(); }; draw();
   }
-  const align = (px, W, H, rim, wide) => Vision.alignCourt(px, W, H, rim, COURTS[L.s.court], wide);
+  // 先用設定的球場尺寸對準地上的線，對不上再試別種。開始記錄後就不再換。
+  // 梯形和長方形的禁區、不同大小的三分線，從低角度看很像，所以對上了也要在同一個鏡頭位置拿另一種來比，留下比較貼合的
+  function align(px, W, H, rim, near) {
+    const own = L.s.court, all = (L.src === 'file' ? ['fiba', 'old', 'nba', 'hs'] : ['fiba', 'old', 'nba']).filter(k => k !== own);
+    const go = (k, at) => { const a = Vision.alignCourt(px, W, H, rim, COURTS[k], at); return a && { ...a, court: k }; }, a = go(own, near); if (near || L.began) return a;
+    if (a?.good) { // 看不到三分弧時分不出三分線大小，要明顯比較貼合才換；禁區形狀不同就容易分辨
+      const less = k => !COURTS[k].foot === !COURTS[own].foot ? .07 : .03; let p = a, top = a.rate;
+      for (const k of all) { const b = go(k, a.cam); if (b && b.rate - less(k) > top) { p = b; top = b.rate - less(k); } } return p;
+    }
+    for (const k of all) {
+      const b = go(k); if (!b?.good || b.rate < Math.max(.6, (a?.rate || 0) + .05)) continue;
+      const c = go(own, b.cam); return c && c.rate > b.rate - .05 ? { ...c, good: true } : b;
+    }
+    return a;
+  }
   const near = f => { const m = L.maybe, c = f.rim[0]; if (m && Math.hypot(m.x - c[0], m.y - c[1]) < 10) m.n++; else L.maybe = { x: c[0], y: c[1], n: 1 }; return true; };
   async function seek() {
     if (!L || L.step !== 'find') return; const l = L, again = ms => { l.ft = setTimeout(seek, ms); }; L.tries++;
@@ -198,7 +214,8 @@ const Live = (() => {
     if (f?.sure) {
       const p = L.seen.at(-1); if (p && Math.hypot(p.rim[0][0] - f.rim[0][0], p.rim[0][1] - f.rim[0][1]) > 14 && !(L.src === 'file' && f.web)) L.seen = []; L.seen.push(f); const n = L.seen.length;
       if (n > 1 || L.src === 'file') {
-        let a = align(px, W, H, f.rim); if (!a?.good && n % 3 === 0) a = align(px, W, H, f.rim, true);
+        let a = align(px, W, H, f.rim);
+        if (a?.good && L.src === 'camera') { const p = L.spotted; L.spotted = a.cam; if (!p || Math.hypot(p[0] - a.cam[0], p[1] - a.cam[1]) > .8) a = null; } // 連續兩次算出同一個鏡頭位置才相信
         if (!a?.good && n > 6 && !f.hoop && f.score < 1 && !L.began) return lost(); // 不太像籃框，又沒有球場線可以佐證
         if (a?.good || n > (L.began && L.tier === 'basic' ? 1 : 6)) return lock(f, a, W, H); // 本來就測不到站位的影片，跟丟後找到籃框就馬上接著看
         say(_('Found the hoop. Lining up the court…', '找到籃框了，正在對準地上的線…'));
@@ -214,7 +231,7 @@ const Live = (() => {
   function tapHoop(ev) {
     if (!L.el) return;
     const p = toImg(ev), [px, W, H] = grab(), q = [p[0] * W, p[1] * H], f = Vision.findHoop(px, W, H, q), r = W * .015;
-    clearTimeout(L.ft); const rim = f && f.score > .05 ? f.rim : [[q[0] - r, q[1]], [q[0] + r, q[1]]]; let a = align(px, W, H, rim); if (!a?.good) a = align(px, W, H, rim, true);
+    clearTimeout(L.ft); const rim = f && f.score > .05 ? f.rim : [[q[0] - r, q[1]], [q[0] + r, q[1]]]; const a = align(px, W, H, rim);
     lock({ rim, tap: 1 }, a, W, H);
   }
 
@@ -383,7 +400,7 @@ const Live = (() => {
     if ((L.step === 'rim' || L.step === 'lane') && L.rim) {
       const pts = L.step === 'rim' ? L.rim : L.lane;
       if (L.step === 'lane') {
-        const k = COURTS[L.s.court], H = Vision.homography([[-k.lane, -k.base], [k.lane, -k.base], [k.lane, k.ft], [-k.lane, k.ft]], L.lane);
+        const k = COURTS[L.s.court], H = Vision.homography(Vision.paint(k), L.lane);
         if (H) { const a = Math.asin(k.side / k.r), q = [[-k.side, -k.base]]; for (let i = -30; i <= 30; i++) q.push([k.r * Math.sin(a * i / 30), k.r * Math.cos(a * i / 30)]); q.push([k.side, -k.base]); c.strokeStyle = '#fff'; c.lineWidth = 3; c.beginPath(); q.forEach((p, i) => { const z = P(Vision.project(H, ...p)); i ? c.lineTo(...z) : c.moveTo(...z); }); c.stroke(); }
       }
       c.strokeStyle = '#ff6b30'; c.lineWidth = 3; c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(...P(p)) : c.moveTo(...P(p))); if (L.step === 'lane') c.closePath(); c.stroke();
@@ -394,9 +411,9 @@ const Live = (() => {
     if (/find|tap|pair|join|form/.test(L.step) || L.step === 'run' && !L.det) return; const W = L.pw, H = W / L.asp, o = L.step === 'run' ? off() : [0, 0], M_ = p => P([p[0] + o[0], p[1] + o[1]]);
     const age = L.step === 'ready' ? 0 : (performance.now() - (L.lockT || 0)) / 1000;
     if (age < 5 && L.lane) { // 剛對準時閃一下球場線，讓人確認有沒有貼合
-      const k = COURTS[L.s.court], M = Vision.homography([[-k.lane, -k.base], [k.lane, -k.base], [k.lane, k.ft], [-k.lane, k.ft]], L.lane), am = Math.asin(k.side / k.r), z = [[-k.side, -k.base]];
+      const k = COURTS[L.s.court], M = Vision.homography(Vision.paint(k), L.lane), am = Math.asin(k.side / k.r), z = [[-k.side, -k.base]];
       for (let i = -30; i <= 30; i++) z.push([k.r * Math.sin(am * i / 30), k.r * Math.cos(am * i / 30)]); z.push([k.side, -k.base]);
-      if (M) { c.globalAlpha = Math.min(1, 5 - age); c.strokeStyle = '#ff6b30'; c.lineWidth = 3; for (const g of [z, [[-k.lane, -k.base], [k.lane, -k.base], [k.lane, k.ft], [-k.lane, k.ft], [-k.lane, -k.base]]]) { c.beginPath(); g.forEach((p, i) => { const v = M_(Vision.project(M, ...p)); i ? c.lineTo(...v) : c.moveTo(...v); }); c.stroke(); } c.globalAlpha = 1; }
+      if (M) { c.globalAlpha = Math.min(1, 5 - age); c.strokeStyle = '#ff6b30'; c.lineWidth = 3; for (const g of [z, [...Vision.paint(k), Vision.paint(k)[0]]]) { c.beginPath(); g.forEach((p, i) => { const v = M_(Vision.project(M, ...p)); i ? c.lineTo(...v) : c.moveTo(...v); }); c.stroke(); } c.globalAlpha = 1; }
     }
     if (L.rim) { c.strokeStyle = '#ff6b30'; c.lineWidth = 3; c.beginPath(); c.moveTo(...M_(L.rim[0])); c.lineTo(...M_(L.rim[1])); c.stroke(); }
     if (L.step === 'ready' && !L.sure) { const a = P(L.rim[0]), b = P(L.rim[1]); c.strokeStyle = '#fff'; c.beginPath(); c.arc((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.max(26, (b[0] - a[0]) * 1.3), 0, 7); c.stroke(); }
