@@ -268,7 +268,7 @@ const Live = (() => {
   // ---- 逐格處理 ----
   function loop() {
     if (!L) return; const l = L, v = L.el, next = () => { if (L !== l) return; v.requestVideoFrameCallback ? v.requestVideoFrameCallback(on) : requestAnimationFrame(t => { if (L !== l) return; v.currentTime !== L.ct ? (L.ct = v.currentTime, on(t, { mediaTime: v.currentTime })) : next(); }); };
-    const on = (now, m) => { if (L !== l) return; if (L.el === v) { Duo.tick(L, now / 1000); if (L !== l) return; frame(L.src === 'file' ? m.mediaTime : shotAt(now, m)); } next(); };
+    const on = (now, m) => { if (L !== l) return; if (L.el === v) { Duo.tick(L, now / 1000); if (L !== l) return; frame(L.src === 'file' ? m.mediaTime : shotAt(now, m), m); } next(); };
     if (L.src !== 'demo') return next();
     const g = L.gym; let prev = 0, acc = 0;
     const run = t => { if (!L || L.gym !== g) return; requestAnimationFrame(run); if (!L.run) { prev = t; return; } acc += Math.min(.1, (t - (prev || t)) / 1000); prev = t; if (acc > 1 / 30) { acc = Math.min(acc - 1 / 30, .05); g.step(1 / 30); frame(g.t); } };
@@ -281,11 +281,11 @@ const Live = (() => {
     L.mb = L.mb == null || Math.abs(n - m.mediaTime - L.mb) > .15 ? n - m.mediaTime : Math.min(L.mb + .0002, n - m.mediaTime); return m.mediaTime + L.mb;
   }
   // 送一格去分析。畫面本身由瀏覽器直接播放，不等這裡
-  function frame(t) {
+  function frame(t, m) {
     if (!L.run || L.step !== 'run') return;
     const [w, hh] = size(); if (Math.abs(w / hh - L.asp) > .05) { L.trail = []; return begin(L.el); }
     if (!L.posed && Pose.ready) L.eng.set({ pose: L.posed = true });
-    if (L.src === 'file') { if (!pace(t)) return; const p = L.pc_; if (L.eng.frame(L.el, t)) { p.t = t; L.secs = t; } return; }
+    if (L.src === 'file') { if (!pace(t, m)) return; const p = L.pc_; if (L.eng.frame(L.el, t)) { p.t = t; L.secs = t; } return; }
     if (L.sent != null && t <= L.sent) return; // 同一格
     const d = L.cam_ ? t - L.cam_ : 0; L.cam_ = t; if (d > 0 && d < .2) L.gap_ = L.gap_ ? L.gap_ + (d - L.gap_) * .05 : d;
     if (L.gap_ < .024 && L.sent != null && t - L.sent < .025) return; // 60 fps 的鏡頭隔一格分析一次：偵測是照 30 fps 調的，也比較不會發燙
@@ -303,13 +303,14 @@ const Live = (() => {
   }
   function upd(o) { for (const k of ['R', 'cx', 'cy', 'cam', 'lock', 'base', 'busy']) L.det[k] = o[k]; L.det.path = o.path; }
   // 匯入的影片：分析跟得上就用正常速度播，跟不上才放慢。連續漏掉的格會倒回去補看，偶爾漏一格不影響判斷，不倒帶才不會頓。回傳 false 表示這格先不要處理
-  function pace(t) {
+  function pace(t, m) {
     const v = $('#vid'), p = L.pc_ ||= { t, raw: t, ds: [], n: 0, miss: 0, back: 0, real: 0 }, d = t - p.t, r0 = t - p.raw; if (p.back && d <= 0) return false; p.raw = t;
+    const pf = m?.presentedFrames, df = v.getVideoPlaybackQuality?.().droppedVideoFrames ?? 0, gone = pf == null || p.pf == null ? 1 : pf - p.pf - 1 + df - p.df; p.pf = pf; p.df = df; // 瀏覽器自己說漏了幾格
     if (!p.back && r0 > .003 && r0 < 1) { p.ds.push(r0); if (p.ds.length > 15) p.ds.shift(); }
     const one = p.ds.length ? [...p.ds].sort((a, b) => a - b)[p.ds.length >> 2] : 1 / 30, step = one * Math.max(1, Math.ceil(.024 / one)); // 影片一格多久；60 fps 以上的影片隔幾格看一次就夠
-    if (d > 0 && d < step * .75 && !p.back) return false; const lost = d > .03 && d < 1 ? Math.round(d / step) - 1 : 0;
+    if (d > 0 && d < step * .75 && !p.back) return false; const lost = d > .03 && d < 1 && p.real < (gone > 0 ? 12 : 3) ? Math.round(d / step) - 1 : 0; // 手機錄的影片格距本來就不固定：倒回去看過幾次都沒有，就不再當成漏格
     if (L.eng.wait > 18 && !p.hold) { p.hold = 1; v.pause(); const l = L, w = setInterval(() => { if (L === l && !L.ending && L.eng.wait > 4) return; clearInterval(w); p.hold = 0; if (L === l && L.run && L.step === 'run') v.play().catch(() => {}); }, 30); }
-    if ((lost > 1 || lost > 0 && p.miss > 1) && !p.back && p.real < 12) { p.back = t; p.miss += lost; v.currentTime = p.t + step * 1.3; return false; }
+    if ((lost > 1 || lost > 0 && p.miss > 1) && !p.back) { p.back = t; p.miss += lost; v.currentTime = p.t + step * 1.3; return false; }
     if (p.back) { p.real = t > p.back - .004 ? p.real + 1 : 0; p.back = 0; } // 倒回去還是同一格，表示影片本來就沒有那幾格
     if (d <= 0 || d > 1) { p.t = t; return true; } p.n++; if (lost > 0) p.miss += lost;
     if (p.n >= 20) { const fit = L.ms_ ? step * 900 / L.ms_ : 1, r = Math.max(.2, Math.min(1, fit, p.miss > 2 ? L.rate * .75 : p.miss ? L.rate : L.rate * 1.25)); p.n = p.miss = 0; if (Math.abs(r - L.rate) > .04 || r === 1 && L.rate !== 1) v.playbackRate = L.rate = r; }
@@ -406,7 +407,7 @@ const Live = (() => {
   // ---- 錄影（只存在這台裝置） ----
   function record() {
     stopRec(); if (!self.MediaRecorder || L.s.shots.length || L.saves) return; // 已經錄過就不重錄，才不會蓋掉前面的影片
-    const type = ['video/mp4', 'video/webm;codecs=vp8', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
+    const type = [...(self.GestureEvent ? ['video/mp4'] : ['video/mp4;codecs=avc1.640028']), 'video/webm;codecs=vp8', 'video/mp4', 'video/webm'].find(t => MediaRecorder.isTypeSupported(t));
     try {
       const r = L.rec = new MediaRecorder(L.ms, { mimeType: type, videoBitsPerSecond: 2500000 }), id = L.s.id; let n = 0; L.saves = [];
       const saves = L.saves; r.ondataavailable = e => { if (e.data.size) saves.push(Clips.add(id, n++, e.data).catch(x => console.warn('clip', x))); };
