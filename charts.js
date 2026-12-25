@@ -52,6 +52,14 @@ function courtPoint(svg, ev) {
   return [+(p.x / 40 - 8.2).toFixed(2), +(p.y / 40 - 1.575).toFixed(2)];
 }
 
+// 畫在影片上的投籃軌跡：紅色平滑曲線，下面墊一層深色，背景再花也看得清楚
+const TRAIL = '#ff2b2b';
+function drawTrail(c, p, wide = 4) {
+  if (p.length < 2) return; c.lineCap = c.lineJoin = 'round'; c.beginPath(); c.moveTo(...p[0]);
+  for (let i = 0; i < p.length - 1; i++) { const a = p[i - 1] || p[i], b = p[i], d = p[i + 1], e = p[i + 2] || d; c.bezierCurveTo(b[0] + (d[0] - a[0]) / 6, b[1] + (d[1] - a[1]) / 6, d[0] - (e[0] - b[0]) / 6, d[1] - (e[1] - b[1]) / 6, d[0], d[1]); }
+  c.strokeStyle = '#0007'; c.lineWidth = wide + 3; c.stroke(); c.strokeStyle = TRAIL; c.lineWidth = wide; c.stroke();
+}
+
 // 從鏡頭看過去的飛行軌跡，籃框為中心，單位是籃框寬度的 1/100
 function arcsSVG(shots) {
   const w = 720, H = 400, a = shots.filter(s => s.l && s.l.length > 11);
