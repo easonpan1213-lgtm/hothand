@@ -37,7 +37,7 @@ const Store = (() => {
       if (o.x == null || o.y == null) delete o.x, delete o.y; if (Moves.KIND[q.w]) o.w = +q.w; if (q.f === 0 || q.f === 1) o.f = q.f; for (const k of ['l', 'o']) if (list(q[k]).length && q[k].every(num)) o[k] = q[k].slice(0, 400); return o;
     });
     const b = list(s.b).filter(num).slice(0, 20000); if (!kept({ shots, b })) return null;
-    const v = s.view, o = { id: s.id, start: s.start, secs: num(s.secs) ? s.secs : 0, up: num(s.up) ? s.up : s.start, drill: str(s.drill, 24) || 'mix', auto: s.auto ? 1 : 0, player: okId(s.player) ? s.player : 'me', place: str(s.place, 60), tags: list(s.tags).filter(t => typeof t === 'string').slice(0, 20).map(t => t.slice(0, 30)), note: str(s.note, 500), src: str(s.src, 10), court: s.court === 'nba' ? 'nba' : 'fiba', shots }; if (b.length) o.b = b;
+    const v = s.view, o = { id: s.id, start: s.start, secs: num(s.secs) ? s.secs : 0, up: num(s.up) ? s.up : s.start, drill: str(s.drill, 24) || 'mix', auto: s.auto ? 1 : 0, player: okId(s.player) ? s.player : 'me', place: str(s.place, 60), tags: list(s.tags).filter(t => typeof t === 'string').slice(0, 20).map(t => t.slice(0, 30)), note: str(s.note, 500), src: str(s.src, 10), court: Object.hasOwn(COURTS, s.court) ? s.court : 'fiba', shots }; if (b.length) o.b = b;
     if (['full', 'wing', 'spots', 'est', 'basic'].includes(s.tier)) o.tier = s.tier; if (v && ['cx', 'cy', 'r', 'a'].every(k => num(v[k]))) o.view = { cx: v.cx, cy: v.cy, r: v.r, a: v.a }; 
     if (s.duo && ['n', 'f', 'a'].every(k => num(s.duo[k]))) o.duo = { n: s.duo.n, f: s.duo.f, a: s.duo.a }; return norm(o);
   };

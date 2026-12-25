@@ -27,6 +27,9 @@ const Vision = (() => {
     return [(H[0] * x + H[1] * y + H[2]) / w, (H[3] * x + H[4] * y + H[5]) / w];
   }
 
+  // 禁區四角，順序：底線左、底線右、罰球線右、罰球線左。舊式球場的禁區是梯形，底線那邊比較寬 (foot)
+  const paint = c => { const f = c.foot || c.lane; return [[-f, -c.base], [f, -c.base], [c.lane, c.ft], [-c.lane, c.ft]]; };
+
   // 只知道籃框位置時，假設鏡頭在中線、高 camH 公尺，推估禁區四角在畫面哪裡
   // 回傳順序：底線左、底線右、罰球線右、罰球線左
   function guessLane(rim, W, H, court, dist = 12.425, camH = 1.5) {
@@ -34,7 +37,7 @@ const Vision = (() => {
     const f = rw * dist / RIM, rx = (rim[0][0] + rim[1][0]) / 2, ry = (rim[0][1] + rim[1][1]) / 2;
     const pitch = Math.atan((3.05 - camH) / dist) - Math.atan((H / 2 - ry) / f);
     const yaw = -Math.atan((rx - W / 2) / f);
-    return [[-court.lane, -court.base], [court.lane, -court.base], [court.lane, court.ft], [-court.lane, court.ft]].map(([x, y]) => {
+    return paint(court).map(([x, y]) => {
       let X = x, Z = dist - y;
       const x1 = X * Math.cos(yaw) - Z * Math.sin(yaw), z1 = X * Math.sin(yaw) + Z * Math.cos(yaw);
       const e = -camH, z2 = z1 * Math.cos(pitch) + e * Math.sin(pitch), y2 = e * Math.cos(pitch) - z1 * Math.sin(pitch);
@@ -74,7 +77,7 @@ const Vision = (() => {
   }
   function solveCamera(rim, lane, W, H, court) {
     const rw = Math.hypot(rim[1][0] - rim[0][0], rim[1][1] - rim[0][1]);
-    const world = [[-RIM / 2, 0, 3.05], [RIM / 2, 0, 3.05], [-court.lane, -court.base, 0], [court.lane, -court.base, 0], [court.lane, court.ft, 0], [-court.lane, court.ft, 0]];
+    const world = [[-RIM / 2, 0, 3.05], [RIM / 2, 0, 3.05], ...paint(court).map(p => [...p, 0])];
     const img = rim.concat(lane), res = c => {
       const o = []; world.forEach((w, i) => { const q = view(c, W, H, ...w); o.push(q[0] - img[i][0], q[1] - img[i][1]); });
       o.push((c[2] - 1.5) * 2, (c[5]) * 40, (c[1] - 12.4) * .5); return o;
@@ -244,7 +247,7 @@ const Vision = (() => {
     // 校正：籃框兩點、禁區四點、球場尺寸
     calibrate(rim, lane, court) {
       this.setRim(rim[0], rim[1]);
-      this.H = homography(lane, [[-court.lane, -court.base], [court.lane, -court.base], [court.lane, court.ft], [-court.lane, court.ft]]);
+      this.H = homography(lane, paint(court));
       const k = solveCamera(rim, lane, this.w, this.h, court);
       this.cam = k && k.err < 12 ? k.c : null;
       return k;
@@ -804,11 +807,11 @@ const Vision = (() => {
   // 把球場線取樣成點，分成 14 段：0 左線 1 右線 2 罰球線 3-5 底線 6-9 三分弧 10-11 底角 12-13 罰球圈。每點是 [x, y, 線的方向 x, y, 第幾段, 在這段裡的位置 -1..1]
   const PARTS = 14, WEIGH = [1, 1, 1, .5, .5, .5, 1.2, 1.2, 1.2, 1.2, .7, .7, .7, .7]; // 底線常被字和牆邊干擾，少算一點
   function courtLines(c) {
-    const P = [], B = -c.base, l = c.lane, F = c.ft;
+    const P = [], B = -c.base, F = c.ft, [bl, br, fr, fl] = paint(c);
     const seg = (a, b, n, g) => { for (let i = 0; i < n; i++) { const t = (i + .5) / n; P.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, b[0] - a[0], b[1] - a[1], g, t * 2 - 1]); } };
     const arc = (r, cy, a0, a1, n, g) => { for (let i = 0; i < n; i++) { const t = (i + .5) / n, a = a0 + (a1 - a0) * t; P.push([r * Math.sin(a), cy + r * Math.cos(a), Math.cos(a), -Math.sin(a), g, t * 2 - 1]); } };
-    seg([-l, B], [-l, F], 22, 0); seg([l, B], [l, F], 22, 1); seg([-l, F], [l, F], 18, 2);
-    seg([-c.half + .1, B], [-l, B], 12, 3); seg([-l, B], [l, B], 12, 4); seg([l, B], [c.half - .1, B], 12, 5);
+    seg(bl, fl, 22, 0); seg(br, fr, 22, 1); seg(fl, fr, 18, 2);
+    seg([-c.half + .1, B], bl, 12, 3); seg(bl, br, 12, 4); seg(br, [c.half - .1, B], 12, 5);
     const am = Math.asin(c.side / c.r), yc = Math.sqrt(c.r * c.r - c.side * c.side); for (let j = 0; j < 4; j++) arc(c.r, 0, am * (j / 2 - 1), am * (j / 2 - .5), 14, 6 + j);
     if (yc - B > .5) { seg([-c.side, B], [-c.side, yc], 9, 10); seg([c.side, B], [c.side, yc], 9, 11); }
     arc(1.8, F, -Math.PI / 2, 0, 9, 12); arc(1.8, F, 0, Math.PI / 2, 9, 13); return P;
@@ -911,8 +914,8 @@ const Vision = (() => {
     const Q = [[-2.4, 1], [2.4, 1], [0, 4.2], [0, 7], [4, 4], [-4, 4]], p0 = ground(c), at = Q.map(q => [...p0(...q)]); let rival = 0;
     for (const q of all) { if (q.rate <= rival) continue; const p = ground(q.c); if (Q.some((s, i) => { const v = p(...s), [x, y, m] = at[i]; return m && x > 0 && x < w && y < h && Math.hypot(v[0] - x, (v[1] - y) * 3) / m > .6; })) rival = q.rate; }
     const good = hit > .62 && rate - rival > .08 && [0, 1].every(i => N[i] > 7 && on(i) > .55) && (N[2] > 9 && on(2) > .6 || sum(I, bow.filter(i => N[i] > 7 && on(i) >= .6)) > 19) && (arc < 14 || sum(I, bow) > .62 * arc);
-    const l = court.lane, B = -court.base, F = court.ft, r = good ? [-1, 1].map(s => view(c, w, h, s * RIM / 2 * Math.cos(c[4]), s * RIM / 2 * Math.sin(c[4]), 3.05).slice(0, 2)) : rim;
-    return { good, hit, rate, rival, cam: c, rim: r, lane: [[-l, B], [l, B], [l, F], [-l, F]].map(p => view(c, w, h, p[0], p[1], 0).slice(0, 2)) };
+    const r = good ? [-1, 1].map(s => view(c, w, h, s * RIM / 2 * Math.cos(c[4]), s * RIM / 2 * Math.sin(c[4]), 3.05).slice(0, 2)) : rim;
+    return { good, hit, rate, rival, cam: c, rim: r, lane: paint(court).map(p => view(c, w, h, p[0], p[1], 0).slice(0, 2)) };
   }
-  return { Detector, homography, project, guessLane, solveCamera, view, fitArc, findHoop, alignCourt, solve };
+  return { Detector, homography, project, paint, guessLane, solveCamera, view, fitArc, findHoop, alignCourt, solve };
 })();

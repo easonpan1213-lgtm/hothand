@@ -177,13 +177,18 @@ const Live = (() => {
     $('#rGo').onclick = startRun; if ($('#rDuo')) $('#rDuo').onclick = Duo.pair; if ($('#rEst')) $('#rEst').onclick = askSpot; if ($('#rNo')) $('#rNo').onclick = () => { L.est = L.cam = null; L.tier = 'basic'; ready(); };
     $('#rRe').onclick = () => find(); $('#rFix').onclick = () => { L.step = 'rim'; calUI(); }; draw();
   }
-  // 先用設定的球場尺寸對準地上的線；對不上再試別種，換之前先確認原本的尺寸真的比較不像。開始記錄後就不再換
+  // 先用設定的球場尺寸對準地上的線，對不上再試別種。開始記錄後就不再換。
+  // 梯形和長方形的禁區、不同大小的三分線，從低角度看很像，所以對上了也要在同一個鏡頭位置拿另一種來比，留下比較貼合的
   function align(px, W, H, rim, near) {
-    const own = L.s.court, go = (k, at) => { const a = Vision.alignCourt(px, W, H, rim, COURTS[k], at); return a && { ...a, court: k }; }, a = go(own, near);
-    if (a?.good || near || L.began) return a;
-    for (const k of L.src === 'file' ? ['fiba', 'nba', 'hs'] : ['fiba', 'nba']) {
-      const b = k !== own && go(k); if (!b?.good || b.rate < Math.max(.6, (a?.rate || 0) + .05)) continue;
-      const c = go(own, b.cam); return c && (c.good || c.hit > b.hit - .06) ? { ...c, good: true } : b;
+    const own = L.s.court, all = (L.src === 'file' ? ['fiba', 'old', 'nba', 'hs'] : ['fiba', 'old', 'nba']).filter(k => k !== own);
+    const go = (k, at) => { const a = Vision.alignCourt(px, W, H, rim, COURTS[k], at); return a && { ...a, court: k }; }, a = go(own, near); if (near || L.began) return a;
+    if (a?.good) { // 看不到三分弧時分不出三分線大小，要明顯比較貼合才換；禁區形狀不同就容易分辨
+      const less = k => !COURTS[k].foot === !COURTS[own].foot ? .07 : .03; let p = a, top = a.rate;
+      for (const k of all) { const b = go(k, a.cam); if (b && b.rate - less(k) > top) { p = b; top = b.rate - less(k); } } return p;
+    }
+    for (const k of all) {
+      const b = go(k); if (!b?.good || b.rate < Math.max(.6, (a?.rate || 0) + .05)) continue;
+      const c = go(own, b.cam); return c && c.rate > b.rate - .05 ? { ...c, good: true } : b;
     }
     return a;
   }
@@ -380,7 +385,7 @@ const Live = (() => {
     if ((L.step === 'rim' || L.step === 'lane') && L.rim) {
       const pts = L.step === 'rim' ? L.rim : L.lane;
       if (L.step === 'lane') {
-        const k = COURTS[L.s.court], H = Vision.homography([[-k.lane, -k.base], [k.lane, -k.base], [k.lane, k.ft], [-k.lane, k.ft]], L.lane);
+        const k = COURTS[L.s.court], H = Vision.homography(Vision.paint(k), L.lane);
         if (H) { const a = Math.asin(k.side / k.r), q = [[-k.side, -k.base]]; for (let i = -30; i <= 30; i++) q.push([k.r * Math.sin(a * i / 30), k.r * Math.cos(a * i / 30)]); q.push([k.side, -k.base]); c.strokeStyle = '#fff'; c.lineWidth = 3; c.beginPath(); q.forEach((p, i) => { const z = P(Vision.project(H, ...p)); i ? c.lineTo(...z) : c.moveTo(...z); }); c.stroke(); }
       }
       c.strokeStyle = '#ff6b30'; c.lineWidth = 3; c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(...P(p)) : c.moveTo(...P(p))); if (L.step === 'lane') c.closePath(); c.stroke();
@@ -391,9 +396,9 @@ const Live = (() => {
     if (/find|tap|pair|join|form/.test(L.step) || L.step === 'run' && !L.det) return; const W = L.pw, H = W / L.asp, o = L.step === 'run' ? off() : [0, 0], M_ = p => P([p[0] + o[0], p[1] + o[1]]);
     const age = L.step === 'ready' ? 0 : (performance.now() - (L.lockT || 0)) / 1000;
     if (age < 5 && L.lane) { // 剛對準時閃一下球場線，讓人確認有沒有貼合
-      const k = COURTS[L.s.court], M = Vision.homography([[-k.lane, -k.base], [k.lane, -k.base], [k.lane, k.ft], [-k.lane, k.ft]], L.lane), am = Math.asin(k.side / k.r), z = [[-k.side, -k.base]];
+      const k = COURTS[L.s.court], M = Vision.homography(Vision.paint(k), L.lane), am = Math.asin(k.side / k.r), z = [[-k.side, -k.base]];
       for (let i = -30; i <= 30; i++) z.push([k.r * Math.sin(am * i / 30), k.r * Math.cos(am * i / 30)]); z.push([k.side, -k.base]);
-      if (M) { c.globalAlpha = Math.min(1, 5 - age); c.strokeStyle = '#ff6b30'; c.lineWidth = 3; for (const g of [z, [[-k.lane, -k.base], [k.lane, -k.base], [k.lane, k.ft], [-k.lane, k.ft], [-k.lane, -k.base]]]) { c.beginPath(); g.forEach((p, i) => { const v = M_(Vision.project(M, ...p)); i ? c.lineTo(...v) : c.moveTo(...v); }); c.stroke(); } c.globalAlpha = 1; }
+      if (M) { c.globalAlpha = Math.min(1, 5 - age); c.strokeStyle = '#ff6b30'; c.lineWidth = 3; for (const g of [z, [...Vision.paint(k), Vision.paint(k)[0]]]) { c.beginPath(); g.forEach((p, i) => { const v = M_(Vision.project(M, ...p)); i ? c.lineTo(...v) : c.moveTo(...v); }); c.stroke(); } c.globalAlpha = 1; }
     }
     if (L.rim) { c.strokeStyle = '#ff6b30'; c.lineWidth = 3; c.beginPath(); c.moveTo(...M_(L.rim[0])); c.lineTo(...M_(L.rim[1])); c.stroke(); }
     if (L.step === 'ready' && !L.sure) { const a = P(L.rim[0]), b = P(L.rim[1]); c.strokeStyle = '#fff'; c.beginPath(); c.arc((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.max(26, (b[0] - a[0]) * 1.3), 0, 7); c.stroke(); }
