@@ -1,23 +1,33 @@
 // 骨架分析：MoveNet Lightning (Google, Apache 2.0)，只在每次出手後分析出手前後的畫面。
 const Pose = (() => {
-  let net = null, loading = null;
-  const script = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); });
-  function load() {
-    return loading ||= (async () => {
-      if (!self.tf) await script(self.claude ? 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js' : 'tf.min.js'); // 獨立網站用自己的檔案，離線也能跑
-      const { model, weights } = await (await fetch('movenet.json')).json();
-      const bin = atob(weights), buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-      await tf.ready();
-      net = await tf.loadGraphModel({ load: async () => ({ modelTopology: model.modelTopology, weightSpecs: model.weightsManifest.flatMap(w => w.weights), weightData: buf.buffer }) });
-      await points(new OffscreenCanvas(192, 192)).catch(() => {}); // 暖機
-    })().catch(e => { loading = null; throw e; });
+  let net = null, loading = null, far = null, seq = 0; const asks = new Map(), page = !!self.document;
+  const script = src => page ? new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.append(s); }) : importScripts(src);
+  async function here() {
+    if (!self.tf) await script(self.claude ? 'https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js' : 'tf.min.js'); // 獨立網站用自己的檔案，離線也能跑
+    await tf.ready(); if (!page && tf.getBackend() !== 'webgl') throw Error('no webgl'); // 背景用不到顯示晶片就退回頁面上跑
+    const { model, weights } = await (await fetch('movenet.json')).json();
+    const bin = atob(weights), buf = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+    net = await tf.loadGraphModel({ load: async () => ({ modelTopology: model.modelTopology, weightSpecs: model.weightsManifest.flatMap(w => w.weights), weightData: buf.buffer }) });
+    await run(new ImageData(192, 192)).catch(() => {}); // 暖機
   }
-  async function points(cv) {
-    if (cv.getContext && !cv.ready) { cv.getContext('2d'); cv.ready = 1; }
-    const out = tf.tidy(() => net.execute(tf.cast(tf.expandDims(tf.browser.fromPixels(cv)), 'int32')));
+  // 骨架模型一次要算幾十毫秒，放在背景才不會讓拍攝畫面頓一下
+  const away = () => new Promise((ok, no) => {
+    if (!self.Worker || !self.OffscreenCanvas || self.claude) return no(); const w = new Worker(document.querySelector('script[src*="pose.js"]').src, { name: 'pose' });
+    const bad = e => { e?.preventDefault?.(); w.terminate(); far = null; for (const q of asks.values()) q[1](Error('pose worker')); asks.clear(); no(e); if (loading && ok.done) loading = here().catch(() => { loading = null; }); };
+    w.onerror = bad; w.onmessage = ({ data: d }) => { if (d.up) { far = w; ok.done = 1; return ok(); } if (d.bad) return bad(); const q = asks.get(d.id); asks.delete(d.id); d.p ? q?.[0](d.p) : q?.[1](Error(d.e)); };
+  });
+  const load = () => loading ||= away().catch(here).catch(e => { loading = null; throw e; });
+  async function run(im) {
+    const out = tf.tidy(() => net.execute(tf.cast(tf.expandDims(tf.browser.fromPixels(im)), 'int32')));
     const d = await out.data(); out.dispose();
     return Array.from({ length: 17 }, (_, i) => [d[i * 3 + 1], d[i * 3], d[i * 3 + 2]]); // x, y, 信心
   }
+  // cv：192×192 的 ImageData 或 canvas
+  function points(cv) {
+    if (!far) return run(cv); const im = cv.getContext ? cv.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, cv.width, cv.height) : cv;
+    return new Promise((ok, no) => { const id = ++seq; asks.set(id, [ok, no]); far.postMessage({ id, im }); });
+  }
+  if (!page) { here().then(() => self.postMessage({ up: 1 }), () => self.postMessage({ bad: 1 })); self.onmessage = ({ data: d }) => run(d.im).then(p => self.postMessage({ id: d.id, p }), e => self.postMessage({ id: d.id, e: String(e) })); }
   const deg = a => a * 180 / Math.PI, clamp = x => Math.max(-1, Math.min(1, x));
   // frames: [{t, p}]，t0: 出手時間，right: 慣用手是右手，scale: 人像小圖邊長
   function measure(frames, t0, right, scale = 1) {
@@ -55,5 +65,5 @@ const Pose = (() => {
     if (foot.length > 7) { const g = foot.map(q => q[1]).sort((a, b) => a - b), top = foot.filter(q => q[0] > t0 - .3).map(q => q[1]).sort((a, b) => a - b); if (top.length > 2) out.jumpPx = Math.max(0, g[Math.floor(g.length * .75)] - top[1]); }
     return out;
   }
-  return { load, points, measure, get ready() { return !!net; } };
+  return { load, points, measure, get ready() { return !!(net || far); } };
 })();
