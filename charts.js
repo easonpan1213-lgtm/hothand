@@ -62,6 +62,13 @@ function drawTrail(c, p, wide = 4) {
   c.strokeStyle = '#0007'; c.lineWidth = wide + 3; c.stroke(); c.strokeStyle = TRAIL; c.lineWidth = wide; c.stroke();
 }
 
+// 沒進的球偏到哪裡：從籃框正上方看，投籃的人在下方。顏色越亮表示越多球
+function missSVG(c) {
+  const X = 210, Y = 176, r0 = 46, r1 = 122, top = Math.max(1, ...Object.values(c.n)), P = (r, a) => `${(X + r * Math.sin(a)).toFixed(1)} ${(Y - r * Math.cos(a)).toFixed(1)}`;
+  const part = (k, a, tx, ty, ax) => { const n = c.n[k], g = .72, m = (r0 + r1) / 2; return `<path style="fill:${n ? 'var(--c1)' : 'var(--none)'};fill-opacity:${n ? (.3 + .7 * n / top).toFixed(2) : 1}" d="M${P(r0, a - g)}A${r0} ${r0} 0 0 1 ${P(r0, a + g)}L${P(r1, a + g)}A${r1} ${r1} 0 0 0 ${P(r1, a - g)}Z"/><text class="n" x="${X + m * Math.sin(a)}" y="${Y - m * Math.cos(a) + 11}">${n}</text><text x="${tx}" y="${ty}" text-anchor="${ax}">${_(...Miss.DIR[k])}</text>`; }, q = Math.PI / 2;
+  return `<svg class="why" viewBox="0 0 420 350" role="img" aria-label="${_('Where misses went', '沒進的球偏到哪裡')}: ${[2, 1, 3, 4].map(k => _(...Miss.DIR[k]) + ' ' + c.n[k]).join(', ')}"><path class="bk" d="M${X - 74} 18H${X + 74}"/><circle class="hp" cx="${X}" cy="${Y}" r="34"/>${part(2, 0, X, 44, 'middle')}${part(4, q, X + r1 + 12, Y + 6, 'start')}${part(1, 2 * q, X, Y + r1 + 24, 'middle')}${part(3, -q, X - r1 - 12, Y + 6, 'end')}<text x="${X}" y="346" class="u">${_('You shoot from here', '你從這邊投')}</text></svg>`;
+}
+
 // 從鏡頭看過去的飛行軌跡，籃框為中心，單位是籃框寬度的 1/100
 function arcsSVG(shots) {
   const w = 720, H = 400, a = shots.filter(s => s.l && s.l.length > 11);
@@ -120,8 +127,8 @@ function heroSVG() {
 }
 
 // 鏡頭位置對照：依模擬測試結果
-const CAN = { make: ['Makes and misses', '命中和沒進'], path: ['Ball path and replay', '軌跡和回放'], spots: ['Shot map and heat zones', '投籃點和熱區'], arc: ['Arc angle and peak height', '入射角和最高點'], dribble: ['Dribble count', '運球次數'], moves: ['Shot type, layup hand', '動作種類、上籃左右手'], form: ['Release, jump, knee, elbow', '出手時間、起跳、屈膝、手肘'] };
-const TIER = { full: 'make path spots arc dribble moves form', wing: 'make path spots arc dribble moves', spots: 'make path spots dribble moves', est: 'make path spots dribble', basic: 'make path dribble' };
+const CAN = { make: ['Makes and misses', '命中和沒進'], path: ['Ball path and replay', '軌跡和回放'], spots: ['Shot map and heat zones', '投籃點和熱區'], arc: ['Arc angle and peak height', '入射角和最高點'], why: ['Why shots miss: short, long, left, right', '沒進的原因：短、長、左、右'], dribble: ['Dribble count', '運球次數'], moves: ['Shot type, layup hand', '動作種類、上籃左右手'], form: ['Release, jump, knee, elbow', '出手時間、起跳、屈膝、手肘'] };
+const TIER = { full: 'make path spots arc why dribble moves form', wing: 'make path spots arc why dribble moves', spots: 'make path spots why dribble moves', est: 'make path spots dribble', basic: 'make path dribble' };
 // 球場加上鏡頭圖示：p 是鏡頭位置 (公尺)
 const camPin = ([x, y], n = '', main) => { const k = 40, W = 8.2 * k, X = W + x * k, Y = (y + 1.575) * k, a = Math.atan2(63 - Y, W - X), f = d => `${X + Math.cos(a + d) * 150} ${Y + Math.sin(a + d) * 150}`; return `<path d="M${X} ${Y}L${f(-.42)}L${f(.42)}Z" fill="${main ? '#ff6b30' : '#fff'}" opacity="${main ? .3 : .1}"/><circle cx="${X}" cy="${Y}" r="21" fill="${main ? '#ff6b30' : '#f5f6f7'}"/>${n ? `<text x="${X}" y="${Y + 8}" text-anchor="middle" font-size="23" font-weight="700" fill="#0b0c0e">${n}</text>` : ''}`; };
 const camMap = (pins, box, label) => courtSVG([], { mode: 'dot', court: Store.cfg.court, label }).replace(/viewBox="[^"]+"/, `viewBox="${box}"`).replace('</svg>', pins + '</svg>');
