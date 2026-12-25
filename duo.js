@@ -121,7 +121,7 @@ const Duo = (() => {
   function late(L) {
     if (!wait.length || !L.run) return; const t = now();
     wait = wait.filter(b => {
-      if (t < b.h + 2.8 || L.det?.shot) return t < b.h + 8; const r = L.recT != null ? b.t0 - L.recT : L.secs - (t - b.t0);
+      if (t < b.h + 2.8 || L.det?.busy) return t < b.h + 8; const r = L.recT != null ? b.t0 - L.recT : L.secs - (t - b.t0);
       if (b.conf >= .8 && r > 0 && !mine.some(m => Math.abs(m.h - b.h) < 1.2) && !L.s.shots.some(s => s.h && Math.abs(s.t - r) < 4)) { const s = { t: +r.toFixed(2), m: b.made, c: .55 }; if (b.pos) { s.x = +b.pos[0].toFixed(2); s.y = +b.pos[1].toFixed(2); } if (b.arc) { s.a = Math.round(b.arc); s.p = +b.peak.toFixed(2); } note(L, 'a'); Live.add(s); }
       return false;
     });
@@ -167,7 +167,7 @@ const Duo = (() => {
   function sideGot(n, m) {
     const L = Live.state; if (!L?.side || !S) return;
     if (m.k === 'ping' && num(m.a)) send({ k: 'pong', a: m.a, b: now() });
-    else if (m.k === 'hi') { if (COURTS[m.court]) L.s.court = m.court; L.net = m.net !== false; if (L.det) L.det.net = L.net; }
+    else if (m.k === 'hi') { if (COURTS[m.court]) L.s.court = m.court; L.net = m.net !== false; L.eng?.set({ net: L.net }); }
     else if (m.k === 'run') { S.idle = !m.on && !m.first; if (S.idle) L.run = false; else if (L.step === 'run') L.run = true; }
     else if (m.k === 'sc' && num(m.m) && num(m.n)) S.score = [m.m | 0, m.n | 0];
     else if (m.k === 'ask' && num(m.t0) && num(m.id)) measure(m);

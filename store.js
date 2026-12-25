@@ -25,7 +25,7 @@ const Store = (() => {
   S.save = s => { s.up = Date.now(); S.all[s.id] = s; dirty.add(s.id); local(); later(s.id); };
   S.saveCfg = () => { S.cfg.up = Date.now(); put('cfg', S.cfg); dirty.add('cfg'); put('dirty', [...dirty]); later('cfg'); };
   S.remove = id => { delete S.all[id]; dirty.delete(id); dead.add(id); local(); later(id); Clips.remove(id); };
-  const kept = s => s.shots.length || s.b?.length > 4;
+  const kept = s => s.shots.length || s.b?.length > 4 || s.rec;
   S.list = () => Object.values(S.all).filter(kept).sort((a, b) => b.start - a.start);
   // 備份：匯出成一個檔案，在另一台裝置或新網站匯入。匯入的檔案不可信，逐欄檢查後才收
   S.dump = () => JSON.stringify({ app: 'hothand', v: 1, at: Date.now(), cfg: S.cfg, sessions: Object.values(S.all).filter(kept) });
@@ -76,17 +76,23 @@ const Store = (() => {
 })();
 
 const Clips = (() => {
-  let db = null;
+  let db = null; const mem = new Map();
   const open = () => db ||= new Promise((ok, no) => { const r = indexedDB.open('hothand', 1); r.onupgradeneeded = () => r.result.createObjectStore('v'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
   const tx = async (m, f) => { const d = await open(); return new Promise((ok, no) => { const t = d.transaction('v', m), r = f(t.objectStore('v')); t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error); }); };
   const range = id => IDBKeyRange.bound(id + ':', id + ':\uffff');
   return {
-    add: (id, n, blob) => tx('readwrite', s => s.put(blob, id + ':' + String(n).padStart(5, '0'))),
+    // 存不進去（多半是空間不夠）就先放在記憶體，關掉網頁前還能傳出來
+    add: (id, n, blob) => { const k = id + ':' + String(n).padStart(5, '0'); return tx('readwrite', s => s.put(blob, k)).catch(e => { mem.set(k, blob); throw e; }); },
+    lost: id => [...mem.keys()].some(k => k.startsWith(id + ':')),
     thumb: (id, url) => tx('readwrite', s => s.put(url, 't' + id)),
     getThumb: id => tx('readonly', s => s.get('t' + id)).catch(() => null),
-    get: async id => { const a = await tx('readonly', s => s.getAll(range(id))).catch(() => []); return a?.length ? new Blob(a, { type: a[0].type }) : null; },
-    has: async id => (await tx('readonly', s => s.count(range(id))).catch(() => 0)) > 0,
-    remove: id => tx('readwrite', s => { s.delete('t' + id); return s.delete(range(id)); }).catch(() => {}),
+    get: async id => {
+      let a = await tx('readonly', s => s.getAll(range(id))).catch(() => []) || [];
+      if (Clips.lost(id)) { const k = await tx('readonly', s => s.getAllKeys(range(id))).catch(() => []) || [], all = a.map((b, i) => [k[i], b]); for (const q of mem) if (q[0].startsWith(id + ':')) all.push(q); a = all.sort((x, y) => x[0] < y[0] ? -1 : 1).map(q => q[1]); }
+      return a.length ? new Blob(a, { type: a[0].type })  : null;
+    },
+    has: async id => Clips.lost(id) || (await tx('readonly', s => s.count(range(id))).catch(() => 0)) > 0,
+    remove: id => { for (const k of mem.keys()) if (k.startsWith(id + ':')) mem.delete(k); return tx('readwrite', s => { s.delete('t' + id); return s.delete(range(id)); }).catch(() => {}); },
     clear: () => tx('readwrite', s => s.clear()),
   };
 })();
