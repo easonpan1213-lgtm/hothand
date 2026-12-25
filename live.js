@@ -114,14 +114,23 @@ const Live = (() => {
     if (!a?.good) return 'basic'; const c = a.cam, vis = a.lane.filter(p => p[0] > 0 && p[0] < W && p[1] > 0 && p[1] < H).length, yaw = Math.abs(c[4]);
     if (Math.hypot(c[0], c[1]) < 9 || vis < 3) return 'basic'; return yaw < .5 ? 'full' : yaw < 1.1 ? 'wing' : 'spots';
   }
+  // 匯入的影片要從頭開始看，但對準時用的是後面的畫面：手持只差一點就平移，轉動或剪接過就重找，開頭還沒拍到籃框就跳到看得到的地方
+  async function rewind(f, a, W, H) {
+    const v = $('#vid'), end = v.currentTime, go = async t => { v.currentTime = t; await new Promise(r => { v.onseeked = r; setTimeout(r, 1500); }); }, c = [(f.rim[0][0] + f.rim[1][0]) / 2, (f.rim[0][1] + f.rim[1][1]) / 2]; let weak = 0, n = 0;
+    if (end < .03) return [f, a];
+    for (let t = 0; t < end && t < 20; t += .4, n++) {
+      await go(t); if (L?.step !== 'find') return null; const [px] = grab(), g = Vision.findHoop(px, W, H, c); if (g) weak++;
+      if (g?.hoop) { const d = [(g.rim[0][0] + g.rim[1][0]) / 2 - c[0], (g.rim[0][1] + g.rim[1][1]) / 2 - c[1]]; if (Math.hypot(...d) > 2.5) for (const p of new Set([...f.rim, ...(a?.rim || []), ...(a?.lane || [])])) { p[0] += d[0]; p[1] += d[1]; } return [f, a]; }
+      const q = Vision.findHoop(px, W, H); if (q?.sure && q.hoop) { let b = align(px, W, H, q.rim); if (!b?.good) b = align(px, W, H, q.rim, true); return [q, b]; } if (f.tap) break;
+    }
+    await go(f.tap || weak > n / 2 ? 0 : end); return [f, a];
+  }
   async function lock(f, a, W, H) {
-    const n = p => [p[0] / W, p[1] / H], l = L; L.tier = tierOf(a, W, H); L.rim = (L.tier === 'basic' ? f.rim : a.rim).map(n); L.lane = L.tier === 'basic' ? null : a.lane.map(n); L.calibrated = true; L.lockT = performance.now(); L.step = 'ready'; L.acam = a?.good ? a.cam : null; L.web = !!f.hoop; if (a?.good || f.tap || f.hoop) L.sure = true;
+    const l = L; if (L.began && !f.tap && L.seen.length > 1 && !a?.good) { const wide = q => q.rim[1][0] - q.rim[0][0], k = Math.max(...L.seen.slice(-3).map(wide)) / wide(f); if (k > 1 && k < 1.5) { const m = (f.rim[0][0] + f.rim[1][0]) / 2; f = { ...f, rim: f.rim.map(p => [m + (p[0] - m) * k, p[1]]) }; } } // 影格模糊時籃框會量得偏窄
+    if (L.src === 'file' && !L.began) { L.step = 'find'; clearTimeout(L.ft); const r = await rewind(f, a, W, H); if (L !== l || !r || L.step !== 'find') return; [, a] = r; f = { ...r[0], tap: f.tap }; }
+    const n = p => [p[0] / W, p[1] / H]; L.tier = tierOf(a, W, H); L.rim = (L.tier === 'basic' ? f.rim : a.rim).map(n); L.lane = L.tier === 'basic' ? null : a.lane.map(n); L.calibrated = true; L.lockT = performance.now(); L.step = 'ready'; L.acam = a?.good ? a.cam : null; L.web = !!f.web; if (a?.good || f.tap || f.hoop) L.sure = true;
     if (L.tier === 'basic' && L.est) guess(L.est);
     if (L.src === 'file' && !L.began) {
-      const v = $('#vid'); if (v.currentTime > .02) { v.currentTime = 0; await new Promise(r => { v.onseeked = r; setTimeout(r, 1500); }); if (L !== l || l.step !== 'ready') return; }
-      // 手持影片：對準時用的是後面的畫面，回到開頭要重新對一次籃框
-      const [px, w, hh] = grab(), c = [(L.rim[0][0] + L.rim[1][0]) / 2, (L.rim[0][1] + L.rim[1][1]) / 2], g = Vision.findHoop(px, w, hh, [c[0] * w, c[1] * hh]);
-      if (g?.hoop) { const d = [(g.rim[0][0] + g.rim[1][0]) / 2 / w - c[0], (g.rim[0][1] + g.rim[1][1]) / 2 / hh - c[1]]; if (Math.hypot(d[0] * w, d[1] * hh) > 2.5) for (const a of [L.rim, L.lane]) a?.forEach(p => { p[0] += d[0]; p[1] += d[1]; }); }
       if (!Pose.ready) { say(_('Preparing form analysis…', '準備姿勢分析中…')); await Promise.race([Pose.load().catch(() => {}), new Promise(r => setTimeout(r, 15000))]); } }
     if (L !== l || l.step !== 'ready') return; if (L.began) return startRun(); ready();
   }
@@ -173,13 +182,14 @@ const Live = (() => {
     if (L.src === 'file' && L.tries > 1) { const v = $('#vid'); v.currentTime = L.began ? Math.min(v.duration - .05, v.currentTime + .1) : Math.min(v.duration - .1, L.tries * .6); await new Promise(r => { v.onseeked = r; setTimeout(r, 1500); }); if (L !== l || l.step !== 'find') return; }
     const [px, W, H] = grab(), f = Vision.findHoop(px, W, H);
     if (f?.sure) {
-      const p = L.seen.at(-1); if (p && Math.hypot(p.rim[0][0] - f.rim[0][0], p.rim[0][1] - f.rim[0][1]) > 14) L.seen = []; L.seen.push(f); const n = L.seen.length;
+      const p = L.seen.at(-1); if (p && Math.hypot(p.rim[0][0] - f.rim[0][0], p.rim[0][1] - f.rim[0][1]) > 14 && !(L.src === 'file' && f.web)) L.seen = []; L.seen.push(f); const n = L.seen.length;
       if (n > 1 || L.src === 'file') {
         let a = align(px, W, H, f.rim); if (!a?.good && n % 3 === 0) a = align(px, W, H, f.rim, true);
         if (!a?.good && n > 6 && !f.hoop && f.score < 1 && !L.began) return lost(); // 不太像籃框，又沒有球場線可以佐證
-        if (a?.good || n > 6) return lock(f, a, W, H);
+        if (a?.good || n > (L.began && L.tier === 'basic' ? 1 : 6)) return lock(f, a, W, H); // 本來就測不到站位的影片，跟丟後找到籃框就馬上接著看
         say(_('Found the hoop. Lining up the court…', '找到籃框了，正在對準地上的線…'));
       }
+    } else if (L.src === 'file' && L.began && $('#vid').currentTime > $('#vid').duration - .12) { return finish(); // 後面都沒有籃框了
     } else if (L.tries > 6) {
       say(_('Get the hoop and the paint in frame. Still not found? Tap the hoop on screen.', '把籃框和禁區拍進畫面。還是找不到的話，點一下畫面上的籃框。'));
       if (L.tries > 14 && !L.began) return lost();
@@ -217,7 +227,7 @@ const Live = (() => {
     if (L.lane && !L.det.cam && L.acam) L.det.cam = L.acam; if (L.side && L.net != null) L.det.net = L.net;
     L.mv ? L.mv.bind(L.det) : L.mv = new Moves.Tracker(L.det); L.det.web = L.web; if (!L.s.shots.length) L.s.view = { cx: +((L.rim[0][0] + L.rim[1][0]) / 2).toFixed(4), cy: +((L.rim[0][1] + L.rim[1][1]) / 2).toFixed(4), r: +(L.det.R / W).toFixed(5), a: +L.asp.toFixed(4) };
     L.step = 'run'; L.began = true; $('#calBox').hidden = $('#readyBox').hidden = true; $('#runBox').hidden = false; $('#bCal').hidden = false; $('#bX').hidden = true; $('#bVoice').hidden = !CANVOICE; scoreUI();
-    L.run = true; pause(false); L.ms_ = 0; L.n = 0;
+    L.run = true; L.pc_ = null; pause(false); L.ms_ = 0; L.n = 0;
     if (L.side) { $('#readyBox').hidden = $('#bX').hidden = false; return; }
     Duo.score(L);
     if (L.src === 'camera' && !(L.rec?.state === 'recording' && L.rec.stream === L.ms)) record(); if (L.src !== 'demo') thumb();
@@ -253,12 +263,12 @@ const Live = (() => {
   function frame(t) {
     if (!L.run || L.step !== 'run') return draw();
     const [w, hh] = size(); if (Math.abs(w / hh - L.asp) > .05) { L.trail = []; return begin(L.el); }
-    if (L.src === 'file') pace(t); const a = performance.now(), W = L.pw, H = L.pc.height;
+    if (L.src === 'file' && !pace(t)) return; const a = performance.now(), W = L.pw, H = L.pc.height;
     snap(); L.px.drawImage(L.el, 0, 0, W, H); const px = L.px.getImageData(0, 0, W, H).data, e = L.det.process(px, t); if (!L.side && L.mv.see(px, t)) dribble();
     crop(t, w); const cost = performance.now() - a; L.ms_ += (cost - L.ms_) * .05; L.n++;
-    if (L.n > 90 && L.ms_ > 26 && L.pw > 640 && L.src !== 'demo') { L.pw = 640; drift(); startRun(); return; } // 手機跑不動就降解析度
-    if (L.det.moved && L.n > 30) { L.trail = []; return find(_('The camera moved. Re-aligning…', '鏡頭動到了，重新對準中…')); }
-    if (e?.type === 'shot') auto(e, t); if (L.tune) tuneSome(4);
+    if (L.n > 90 && L.ms_ > (L.src === 'file' ? 70 : 26) && L.pw > 640 && L.src !== 'demo') { L.pw = 640; drift(); startRun(); return; } // 手機跑不動就降解析度
+    if (e?.type === 'shot') auto(e, t); if (L.det.moved && L.n > 30) { L.trail = []; return find(_('The camera moved. Re-aligning…', '鏡頭動到了，重新對準中…')); }
+    if (L.tune) tuneSome(4);
     L.balls = L.det.balls; draw();
   }
   // 軌跡要和畫面同一格：把正在分析的這格一起畫上去，球和線才不會錯開。裝置太慢時改看原本的影片，畫面比較順
@@ -266,14 +276,18 @@ const Live = (() => {
     L.sync = L.src !== 'demo' && L.ms_ < (L.sync ? 34 : 26); if (!L.sync) return; const o = $('#ov'), f = L.still ||= document.createElement('canvas'), [w, hh] = size(), k = Math.min(1, Math.max(o.width / w, o.height / hh, .3)), W = Math.round(w * k), H = Math.round(hh * k);
     if (f.width !== W || f.height !== H) { f.width = W; f.height = H; } f.getContext('2d', { alpha: false }).drawImage(L.el, 0, 0, W, H);
   }
-  // 匯入的影片要每一格都看到：裝置跟不上就放慢播放，跟得上再恢復原速
+  // 匯入的影片要每一格都看到：裝置跟不上就放慢播放，跟得上再恢復原速。已經漏掉的格就倒回去補看，回傳 false 表示這格先不要處理
   function pace(t) {
-    const p = L.pc_ ||= { t, step: 1, n: 0, miss: 0 }, d = t - p.t; p.t = t; if (d <= 0 || d > 1) return; L.secs = t;
-    if (d > .008) p.step = Math.min(p.step, d); p.n++; if (d > p.step * 1.6 && d > .024) p.miss++;
+    const p = L.pc_ ||= { t, step: 1, n: 0, miss: 0, back: 0, real: 0 }, d = t - p.t; if (p.back && d <= 0) return false;
+    if (d > .008 && d < 1) p.step = Math.min(p.step, d); const gap = d > p.step * 1.6 && d > .024 && d < 1;
+    if (gap && !p.back && p.real < 12) { p.back = t; p.miss++; $('#vid').currentTime = p.t + p.step * 1.3; return false; }
+    if (p.back) { p.real = t > p.back - .004 ? p.real + 1 : 0; p.back = 0; } // 倒回去還是同一格，表示影片本來就沒有那幾格
+    p.t = t; if (d <= 0 || d > 1) return true; L.secs = t; p.n++; if (gap && p.real >= 12) p.miss++;
     if (p.n >= 20) { const r = p.miss > 1 ? Math.max(.2, L.rate * .7) : p.miss ? L.rate : Math.min(1, L.rate * 1.25); p.n = p.miss = 0; if (r !== L.rate) $('#vid').playbackRate = L.rate = r; }
+    return true;
   }
   // 鏡頭晃動的量（佔畫面比例）；重新開始偵測前先把籃框和球場線移到現在的位置
-  const off = () => { const o = L.det?.lock; return o ? [o.dx / L.det.w, o.dy / L.det.h] : [0, 0]; };
+  const off = () => { const d = L.det, o = d?.lock; return d ? [((o?.dx || 0) + d.base[0]) / d.w, ((o?.dy || 0) + d.base[1]) / d.h] : [0, 0]; };
   function drift() { const [x, y] = off(); for (const a of [L.rim, L.lane]) a?.forEach(p => { p[0] += x; p[1] += y; }); }
   // 留住最近 3 秒的人像小圖（最多兩個人），給骨架分析用
   function crop(t, w) {
@@ -283,19 +297,19 @@ const Live = (() => {
     for (const p of [...(L.det.people.at(-1)?.p || [])].sort((a, b) => b.y1 - b.y0 - a.y1 + a.y0).slice(0, 2)) {
       const sd = (p.y1 - p.y0) * 1.5, x = p.fx - sd / 2, y = p.y1 - sd * .9, r = pool.pop() || { cv: Object.assign(document.createElement('canvas'), { width: 192, height: 192 }) };
       const c = r.cv.getContext('2d', { willReadFrequently: true }); c.fillStyle = '#000'; c.fillRect(0, 0, 192, 192); c.drawImage(L.el, (x + ox) * k, (y + oy) * k, sd * k, sd * k, 0, 0, 192, 192);
-      L.ring.push(Object.assign(r, { t, fx: p.fx, s: sd, x, y }));
+      const [bx, by] = L.det.base; L.ring.push(Object.assign(r, { t, fx: p.fx - bx, s: sd, x: x - bx, y: y - by })); // 存成鏡頭轉動前的座標，轉動後才對得起來
     }
   }
   async function pose(e, shot) {
-    const rim = shot.w > 3; if (!Pose.ready || !e.box || !(L.tier === 'full' || rim && SPOT.test(L.tier))) return; const live = L, tall = e.box.y1 - e.box.y0, by = new Map();
-    for (const r of L.ring) { const d = Math.abs(r.fx - e.box.fx); if (r.t > e.t0 - 1.3 && r.t < e.t0 + .3 && d < tall * .4 && !(by.has(r.t) && by.get(r.t)[0] < d)) by.set(r.t, [d, r]); }
+    const rim = shot.w > 3; if (!Pose.ready || !e.box || !(L.tier === 'full' || rim && SPOT.test(L.tier))) return; const live = L, det = L.det, tall = e.box.y1 - e.box.y0, by = new Map(), [bx, bY] = e.base, body = e.box.fx - bx, ball = { x: e.path[0].x - bx, y: e.path[0].y - bY };
+    for (const r of L.ring) { const d = Math.abs(r.fx - body); if (r.t > e.t0 - 1.3 && r.t < e.t0 + .3 && d < tall * .4 && !(by.has(r.t) && by.get(r.t)[0] < d)) by.set(r.t, [d, r]); }
     const use = [...by.values()].map(q => q[1]); L.ring = L.ring.filter(r => !use.includes(r));
     const st = Math.max(1, Math.round(use.length / 22)), out = [], S = use.at(-1)?.s;
     try {
       for (let i = 0; i < use.length; i += st) { const p = await Pose.points(use[i].cv); out.push({ t: use[i].t, p: p.map(q => [use[i].x + q[0] * use[i].s, use[i].y + q[1] * use[i].s, q[2]]) }); }
       const who = Store.cfg.players.find(p => p.id === live.s.player), m = Duo.form(shot, Pose.measure(out, e.t0, who?.hand !== 'l', S));
-      const ppm = live.det.cam && e.pos && !e.guess && Vision.view(live.det.cam, live.det.w, live.det.h, e.pos[0], e.pos[1], 0)[2]; if (ppm && m.jumpPx != null && m.jumpPx / ppm < .8) shot.j = Math.round(m.jumpPx / ppm * 100);
-      if (rim) { const f = Moves.hand(out, e.t0, e.path[0], S); if (f != null) shot.f = f; } // 上籃和拋投看左右手，不看跳投姿勢
+      const ppm = det.cam && e.pos && !e.guess && Vision.view(det.cam, det.w, det.h, e.pos[0], e.pos[1], 0)[2]; if (ppm && m.jumpPx != null && m.jumpPx / ppm < .8) shot.j = Math.round(m.jumpPx / ppm * 100);
+      if (rim) { const f = Moves.hand(out, e.t0, ball, S); if (f != null) shot.f = f; } // 上籃和拋投看左右手，不看跳投姿勢
       else if (m.release) shot.r = +m.release.toFixed(2); if (!rim && m.knee) shot.k = Math.round(m.knee); if (!rim && m.elbow) shot.e = Math.round(m.elbow);
       if (live.src !== 'demo' && Store.all[live.s.id]) Store.save(live.s);
       if (L === live && live.s.shots.at(-1) === shot) lastUI();
@@ -321,10 +335,10 @@ const Live = (() => {
     e.path.forEach((p, i) => { if (i % st === 0 || i === e.path.length - 1) l.push(Math.round((p.t - e.t0) * 100), Math.round((p.x - cx) / R * 100), Math.round((p.y - cy) / R * 100)); });
     const mv = L.mv.shot(e, SPOT.test(L.tier)); dribble();
     const s = { t: at(e.t0), m: e.made ? 1 : 0, c: +e.conf.toFixed(2), l };
-    const v = L.s.view, o = off(), d = [cx / L.det.w + o[0] - v.cx, cy / L.det.h + o[1] - v.cy]; if (Math.hypot(...d) > .002) s.o = d.map(n => +n.toFixed(4));
+    const v = L.s.view, o = L.det.lock || { dx: 0, dy: 0 }, d = [(cx + o.dx) / L.det.w - v.cx, (cy + o.dy) / L.det.h - v.cy]; if (Math.hypot(...d) > .002) s.o = d.map(n => +n.toFixed(4));
     if (e.pos) { s.x = +e.pos[0].toFixed(2); s.y = +e.pos[1].toFixed(2); if (e.guess) s.g = 1; }
     if (e.arc && /full|wing/.test(L.tier)) { s.a = Math.round(e.arc); s.p = +e.peak.toFixed(2); } if (e.jump != null) s.j = Math.round(e.jump * 100); if (e.drift != null) s.d = Math.round(e.drift * 100); if (mv.w) s.w = mv.w; else if (e.move != null) s.v = e.move ? 1 : 0; if (mv.n != null) s.n = mv.n;
-    L.trail = e.path; L.trailM = s.m; L.trailT = performance.now(); add(s); pose(e, s); Duo.shot(L, e, s);
+    L.trail = e.path; L.trailB = e.base; L.trailM = s.m; L.trailT = performance.now(); add(s); pose(e, s); Duo.shot(L, e, s);
     if (L.tier === 'est' && !L.cam) { (L.spots ||= new Map()).set(e.t0, s); if ([4, 8, 14, 24, 40].includes(L.det.seen.length)) L.tune = L.det.tune(); }
   }
   function manual(m) {
@@ -362,7 +376,7 @@ const Live = (() => {
       pts.forEach((p, i) => { const q = P(p); c.beginPath(); c.arc(...q, 11, 0, 7); c.fillStyle = '#ff6b3055'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#fff'; c.stroke(); c.beginPath(); c.arc(...q, 2, 0, 7); c.fillStyle = '#fff'; c.fill(); const n = L.step === 'rim' ? _('Left|Right', '左緣|右緣').split('|')[i] : LANE()[i], y = q[1] + (L.step === 'lane' && i > 1 ? 30 : -18), x = q[0] + (L.step === 'rim' ? (i ? 22 : -22) : 0); c.lineWidth = 4; c.strokeStyle = '#000b'; c.strokeText(n, x, y); c.fillText(n, x, y); });
       return;
     }
-    if (/find|tap|pair|join|form/.test(L.step) || L.step === 'run' && !L.det) return; const W = L.pw, H = W / L.asp, o = L.step === 'run' ? off() : [0, 0], M_ = p => P([p[0] + o[0], p[1] + o[1]]), q = p => M_([p.x / W, p.y / H]);
+    if (/find|tap|pair|join|form/.test(L.step) || L.step === 'run' && !L.det) return; const W = L.pw, H = W / L.asp, o = L.step === 'run' ? off() : [0, 0], M_ = p => P([p[0] + o[0], p[1] + o[1]]);
     const age = L.step === 'ready' ? 0 : (performance.now() - (L.lockT || 0)) / 1000;
     if (age < 5 && L.lane) { // 剛對準時閃一下球場線，讓人確認有沒有貼合
       const k = COURTS[L.s.court], M = Vision.homography([[-k.lane, -k.base], [k.lane, -k.base], [k.lane, k.ft], [-k.lane, k.ft]], L.lane), am = Math.asin(k.side / k.r), z = [[-k.side, -k.base]];
@@ -372,7 +386,7 @@ const Live = (() => {
     if (L.rim) { c.strokeStyle = '#ff6b30'; c.lineWidth = 3; c.beginPath(); c.moveTo(...M_(L.rim[0])); c.lineTo(...M_(L.rim[1])); c.stroke(); }
     if (L.step === 'ready' && !L.sure) { const a = P(L.rim[0]), b = P(L.rim[1]); c.strokeStyle = '#fff'; c.beginPath(); c.arc((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.max(26, (b[0] - a[0]) * 1.3), 0, 7); c.stroke(); }
     if (L.step !== 'run') return; const now = L.run && (L.det.shot?.path || L.det.flight(L.det.lastT)), old = now ? 0 : (performance.now() - (L.trailT || 0)) / 1000, path = now || (old < 4 ? L.trail : []);
-    c.globalAlpha = Math.min(1, 4 - old); drawTrail(c, path.map(q), 5); c.globalAlpha = 1;
+    const [bx0, by0] = now ? L.det.base : L.trailB || [0, 0], q = p => M_([(p.x - bx0) / W, (p.y - by0) / H]); c.globalAlpha = Math.min(1, 4 - old); drawTrail(c, path.map(q), 5); c.globalAlpha = 1;
   }
 
   // ---- 錄影（只存在這台裝置） ----
@@ -407,6 +421,7 @@ const Live = (() => {
 
   async function finish() {
     if (!L || L.ending) return; L.ending = true; L.run = false; const l = L, s = l.s; s.secs = Math.max(1, Math.round(l.secs));
+    const z = l.step === 'run' && l.src !== 'manual' && !l.side && l.det?.flush(); if (z) auto(z, l.det.lastT); // 最後一球剛投完影片就結束
     if (l.mv) dribble(); if (!worth(s)) { await stopRec(); Clips.remove(s.id); close(); return toast(_('No shots were recorded, so nothing was saved.', '這次沒有記到投籃，所以沒有儲存。')); }
     say(_('Saving…', '儲存中…')); await stopRec(); await Promise.all(l.saves || []);
     if (l.tier === 'est' && !l.cam && l.det?.seen.length > 2) for (l.tune = l.det.tune(); l.tune;) { tuneSome(30); await new Promise(r => setTimeout(r)); }

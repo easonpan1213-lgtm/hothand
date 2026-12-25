@@ -121,12 +121,12 @@ const Vision = (() => {
       this.w = w; this.h = h;
       const n = w * h;
       this.by = new Float32Array(n); this.br = new Float32Array(n); this.bb = new Float32Array(n);
-      this.prev = new Uint8Array(n); this.still = new Uint16Array(n); this.mask = new Uint8Array(n);
+      this.prev = new Uint8Array(n); this.still = new Uint16Array(n); this.mask = new Uint8Array(n); this.known = new Uint8Array(n); this.base = [0, 0];
       this.reset();
     }
     reset() {
       this.frames = 0; this.tracks = []; this.gone = []; this.people = []; this.shot = null;
-      this.quiet = 0; this.lock = null; this.balls = []; this.lastT = null; this.netLog = [];
+      this.quiet = 0; this.lock = null; this.balls = []; this.lastT = null; this.netLog = []; this.swings = []; this.way = []; this.sizes = []; this.slip = 0; this.fixed = [];
     }
     setRim(a, b) {
       this.R = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -139,9 +139,9 @@ const Vision = (() => {
       const { w, h, R, cx, cy } = this, st = Math.max(1, Math.round(R / 14)), S = this.lock;
       const lum = (x, y) => { const j = (y * w + x) * 4; return (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8; };
       const X0 = Math.round(cx - 2.6 * R), Y0 = Math.round(cy - 2.4 * R), nx = Math.floor(5.2 * R / st), ny = Math.floor(2.7 * R / st); // 不含籃網，它會晃
-      if (!S) {
-        const p = new Int16Array(nx * ny).fill(-1); for (let i = 0, y = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) { const u = X0 + x * st, v = Y0 + y * st; if (u >= 0 && v >= 0 && u < w && v < h) p[i] = lum(u, v); }
-        this.lock = { p, dx: 0, dy: 0, bad: 0 }; return;
+      if (!S?.p) { const { dx, dy } = S || { dx: 0, dy: 0 }, X = X0 + dx, Y = Y0 + dy;
+        const p = new Int16Array(nx * ny).fill(-1); for (let i = 0, y = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) { const u = X + x * st, v = Y + y * st; if (u >= 0 && v >= 0 && u < w && v < h) p[i] = lum(u, v); }
+        this.lock = { p, dx, dy, bad: 0 }; return;
       }
       const cost = (dx, dy) => { let c = 0, n = 0; for (let i = 0, y = 0; y < ny; y++) { const v = Y0 + y * st + dy; for (let x = 0; x < nx; x++, i++) { const u = X0 + x * st + dx, q = S.p[i]; if (q < 0 || u < 0 || v < 0 || u >= w || v >= h) continue; const d = Math.abs(lum(u, v) - q); c += d < 40 ? d : 40; n++; } } return n > S.p.length * .3 ? c / n : 99; };
       let a = S.dx, b = S.dy, best = cost(a, b); const still = best;
@@ -152,23 +152,46 @@ const Vision = (() => {
       if (best < 12 && this.frames % 15 === 0) for (let i = 0, y = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) { const u = X0 + x * st + S.dx, v = Y0 + y * st + S.dy; if (u >= 0 && v >= 0 && u < w && v < h) { const l = lum(u, v); S.p[i] = S.p[i] < 0 ? l : Math.abs(l - S.p[i]) > 40 ? S.p[i] : Math.round(S.p[i] * .8 + l * .2); } }
     }
 
+    // 鏡頭轉動很多時，整個座標跟著籃框搬家：背景、軌跡、人都一起平移，球員才不會跑到範圍外
+    rebase() {
+      const { w, h, lock } = this, a = lock.dx, b = lock.dy; if (Math.abs(a) < w * .05 && Math.abs(b) < h * .06) return;
+      for (const k of ['by', 'br', 'bb', 'prev', 'still', 'known']) {
+        const s = this[k], d = this.spare?.[k] || new s.constructor(s.length); d.fill(0);
+        for (let y = Math.max(0, b), y1 = Math.min(h, h + b), x0 = Math.max(0, a), x1 = Math.min(w, w + a); y < y1 && x1 > x0; y++) d.set(s.subarray((y - b) * w + x0 - a, (y - b) * w + x1 - a), y * w + x0);
+        this[k] = d; (this.spare ||= {})[k] = s;
+      }
+      this.cx += a; this.cy += b; this.base[0] += a; this.base[1] += b; lock.dx = lock.dy = 0;
+      const all = new Set(), pt = p => p && all.add(p); for (const k of [...this.tracks, ...this.gone]) { k.pts.forEach(pt); k.before?.forEach(pt); } if (this.shot) { const s = this.shot; s.path.forEach(pt); s.hoop.forEach(pt); pt(s.feet); } this.balls.forEach(pt); this.fixed.forEach(pt); this.fixed.forEach(pt);
+      for (const p of all) { p.x += a; p.y += b; }
+      const men = new Set(this.shot?.feet ? [this.shot.feet.box] : []); for (const f of this.people) f.p.forEach(p => men.add(p)); for (const p of men) { p.x0 += a; p.x1 += a; p.fx += a; p.y0 += b; p.y1 += b; }
+      if (this.cam) { // 鏡頭還在原地，只是轉了方向
+        const c = this.cam.slice(), v0 = view(c, w, h, 0, 0, 3.05), tx = v0[0] + a, ty = v0[1] + b;
+        for (let i = 0; i < 8; i++) { const v = view(c, w, h, 0, 0, 3.05); c[4] += (v[0] - tx) / (c[6] * w); c[3] += (ty - v[1]) / (c[6] * w); }
+        this.cam = c; this.H = floor(c, w, h);
+      } else if (this.H) { const H = this.H; this.H = [H[0], H[1], H[2] - H[0] * a - H[1] * b, H[3], H[4], H[5] - H[3] * a - H[4] * b, H[6], H[7], H[8] - H[6] * a - H[7] * b]; }
+      this.onshift?.(a, b);
+    }
+
     segment(px, dt) {
-      const { w, h, by, br, bb, prev, still, mask } = this, n = w * h;
+      const { w, h, by, br, bb, prev, still, mask, known } = this, n = w * h;
       const first = this.frames === 0, warm = this.frames < 12, rate = warm ? 0.25 : 0.04;
       const absorb = Math.max(60, Math.round(8 / Math.max(dt, 0.01)));
       let count = 0;
       const { dx: mx, dy: my } = this.lock, xa = Math.max(0, -mx), xb = Math.min(w, w - mx);
       for (let v = 0; v < h; v++) {
         const o = v * w, on = v + my >= 0 && v + my < h, a = on ? xa : w, z = on ? xb : w;
-        for (let x = 0; x < w; x++) if (x < a || x >= z) { mask[o + x] = 0; prev[o + x] = by[o + x]; } else x = z - 1; // 移出畫面的邊緣
+        for (let x = 0; x < w; x++) if (x < a || x >= z) { mask[o + x] = 0; known[o + x] = 0; } else x = z - 1; // 移出畫面的邊緣
         for (let i = o + a, e = o + z, j = ((v + my) * w + a + mx) * 4; i < e; i++, j += 4) {
           const r = px[j], g = px[j + 1], b = px[j + 2], y = (r * 77 + g * 150 + b * 29) >> 8;
           const cr = r - y, cb = b - y;
-          if (first) { by[i] = y; br[i] = cr; bb[i] = cb; prev[i] = y; mask[i] = 0; still[i] = 0; continue; }
+          if (first || !known[i]) { by[i] = y; br[i] = cr; bb[i] = cb; prev[i] = y; mask[i] = 0; still[i] = 0; known[i] = 1; continue; } // 鏡頭轉過來才第一次看到的地方，直接當背景
           const dy = y - by[i], e1 = cr - br[i], e2 = cb - bb[i], dc = (e1 < 0 ? -e1 : e1) + (e2 < 0 ? -e2 : e2);
           let fg = dc > 26 || dy > 24 || dy < -24;
           if (fg && dy < 0 && dc < 14 && y > by[i] * 0.55) fg = false; // 影子
           const d = y - prev[i]; prev[i] = y;
+          if (fg && i > w && i < n - w) for (const k of [i - 1, i + 1, i - w, i + w]) { // 鏡頭晃了不到一格時，邊緣會露出一條線：和隔壁的背景一樣就不算
+            const q = y - by[k], u = cr - br[k], v = cb - bb[k]; if (q < 16 && q > -16 && u < 11 && u > -11 && v < 11 && v > -11 && known[k]) { fg = false; break; }
+          }
           if (fg) {
             count++; mask[i] = 1;
             if (d < 7 && d > -7) { if (++still[i] > absorb) { by[i] = y; br[i] = cr; bb[i] = cb; still[i] = 0; } }
@@ -241,16 +264,16 @@ const Vision = (() => {
     }
 
     // 以水平線段做連通元件
-    blobs() {
-      const { w, h, mask } = this, par = [], st = [];
+    blobs(mask = this.mask, X0 = 0, Y0 = 0, X1 = this.w, Y1 = this.h) {
+      const { w } = this, par = [], st = [];
       const find = a => { while (par[a] !== a) a = par[a] = par[par[a]]; return a; };
       let last = [];
-      for (let y = 0; y < h; y++) {
-        const row = []; let x = 0, k = 0; const o = y * w;
-        while (x < w) {
+      for (let y = Y0; y < Y1; y++) {
+        const row = []; let x = X0, k = 0; const o = y * w;
+        while (x < X1) {
           if (!mask[o + x]) { x++; continue; }
           const s = x; let e = x, area = 0;
-          while (x < w && (mask[o + x] || (x + 1 < w && mask[o + x + 1]))) { if (mask[o + x]) { e = x; area++; } x++; }
+          while (x < X1 && (mask[o + x] || (x + 1 < X1 && mask[o + x + 1]))) { if (mask[o + x]) { e = x; area++; } x++; }
           let id = -1;
           while (k < last.length && last[k][1] < s - 1) k++;
           for (let m = k; m < last.length && last[m][0] <= e + 1; m++) {
@@ -273,6 +296,14 @@ const Vision = (() => {
       return st.filter((s, i) => par[i] === i && s.a >= 5);
     }
 
+    // 籃框附近的球常和旁邊的細線（籃板邊、支架、籃網）黏成一塊：把前景削掉一圈再找，細線會消失，球還在
+    peel() {
+      const { w, h, mask, R, cx, cy } = this, X0 = Math.max(1, cx - 4 * R | 0), X1 = Math.min(w - 1, cx + 4 * R | 0), Y0 = Math.max(1, cy - 6 * R | 0), Y1 = Math.min(h - 1, cy + 2.2 * R | 0); if (this.D < 9 || X1 <= X0 || Y1 <= Y0) return [];
+      const m = this.thin ||= new Uint8Array(w * h);
+      for (let y = Y0; y < Y1; y++) for (let i = y * w + X0, e = y * w + X1; i < e; i++) m[i] = mask[i] & mask[i - 1] & mask[i + 1] & mask[i - w] & mask[i + w];
+      return this.blobs(m, X0, Y0, X1, Y1).map(b => ({ a: b.a, x: b.sx / b.a, y: b.sy / b.a, bw: b.x1 - b.x0 + 3, bh: b.y1 - b.y0 + 3, d: Math.sqrt(4 * b.a / Math.PI) + 2 }));
+    }
+
     findPeople(bl) {
       const min = this.D * this.D * 1.2;
       const big = bl.filter(b => b.a > min).map(b => ({ x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, a: b.a }));
@@ -293,12 +324,41 @@ const Vision = (() => {
       return n ? s / n : (p.x0 + p.x1) / 2;
     }
 
+    // 和上一格是不是同一張畫面：隔幾個像素抽樣，連一點明顯的變化都沒有才算
+    same(px) {
+      const { w, h } = this, q = this.thumb ||= new Uint8Array(Math.ceil(w / 3) * Math.ceil(h / 3)), old = this.frames > 0; let i = 0, sum = 0, big = 0;
+      for (let y = 0; y < h; y += 3) for (let x = 0, j = (y * w) * 4 + 1; x < w; x += 3, j += 12, i++) { const d = px[j] - q[i]; sum += d < 0 ? -d : d; if (d > 12 || d < -12) big++; q[i] = px[j]; }
+      sum /= i; const usual = this.usual ?? 99; if (old && big) this.usual = usual > 90 ? sum : usual * .8 + sum * .2; this.cut = old && sum > 22 && sum > 2.5 * usual; // 整個畫面突然全變：剪接換了鏡頭
+      return old && !big && sum < .8;
+    }
+    // 鏡頭轉動或拉近拉遠時，比對用的樣板會過期：直接再看一次籃框在哪，把位置和大小對回來
+    anchor(px) {
+      const { w, h, cx, cy, R, lock: S0 } = this, lost = S0.bad > 1; if (lost ? S0.bad % 2 : this.shot || this.frames % (this.sizes.length < 5 ? 6 : 20) !== 5) return;
+      const q = findHoop(px, w, h, [cx + S0.dx, cy + S0.dy]); if (!q?.hoop) return; let S = S0; const k = (q.rim[1][0] - q.rim[0][0]) / R; if (k < .7 || k > 1.4) return;
+      const ox = Math.round((q.rim[0][0] + q.rim[1][0]) / 2 - cx - S.dx), oy = Math.round((q.rim[0][1] + q.rim[1][1]) / 2 - cy - S.dy), off = Math.hypot(ox, oy) / R;
+      if (!lost && !this.H) { // 一開始那一格量到的寬度可能偏窄，看五次取中間值
+        this.sizes.push(k); if (this.sizes.length > 5) this.sizes.shift(); const m = this.sizes.length > 4 ? this.sizes.slice().sort((a, b) => a - b)[2] : 1; if (m < .92 || m > 1.08) { this.R *= m; this.D *= m; this.g *= m; this.sizes = []; S.p = null; this.steady(px); S = this.lock; }
+      }
+      this.slip = off > .3 ? this.slip + 1 : 0; if (!lost && this.slip < 2) return; this.slip = 0; if (!lost || off > .15) { S.dx += ox; S.dy += oy; } S.p = null; S.bad = 0; this.steady(px);
+    }
+    // 球心附近的顏色（彩度、亮度），用來分辨球和籃板反光、籃網、手
+    tone(px, c) {
+      const { w, h, lock } = this, X = Math.round(c.x + lock.dx), Y = Math.round(c.y + lock.dy), k = Math.max(1, Math.round(c.d / 6)); let r = 0, g = 0, b = 0, n = 0;
+      for (let y = Math.max(0, Y - k); y <= Math.min(h - 1, Y + k); y++) for (let x = Math.max(0, X - k); x <= Math.min(w - 1, X + k); x++) { const j = (y * w + x) * 4; r += px[j]; g += px[j + 1]; b += px[j + 2]; n++; }
+      n ||= 1; const l = (r * .3 + g * .59 + b * .11) / n; return [r / n - l, b / n - l, l * .4];
+    }
+
     process(px, t) {
       const dt = this.lastT == null ? 1 / 30 : t - this.lastT;
       if (dt <= 0) return null;
       if (dt > 0.6) { this.tracks = []; this.shot = null; }
+      if (this.same(px)) return null; // 重複的畫面（螢幕錄影、掉格）沒有新資訊，還會讓球看起來停住
       this.lastT = t; this.moved = false;
-      this.steady(px); if (this.lock.bad > 12) { this.lock = null; this.frames = 0; this.tracks = []; this.shot = null; this.moved = true; return null; }
+      this.steady(px); if (this.cut && this.lock.bad) this.lock.bad = 99; else this.anchor(px); if (this.lock?.bad > 12) { const e = this.flush(); this.lock = null; this.frames = 0; this.tracks = []; this.shot = null; this.moved = true; return e; }
+      this.rebase();
+      const X = this.base[0] + this.lock.dx, Y = this.base[1] + this.lock.dy, way = this.way; if (this.frames < 2) way.length = 0;
+      way.push([t, X, Y]); while (way[0][0] < t - 1.2) way.shift();
+      if (!this.shot && Math.hypot(X - way[0][1], Y - way[0][2]) > this.w * .035) { this.known.fill(0); way.length = 0; } // 鏡頭轉了一段：遠近景錯開了，背景重新學
       if (!this.segment(px, dt)) { this.balls = []; return null; }
       const { R, D, cx, cy } = this, bl = this.blobs();
       const people = this.findPeople(bl);
@@ -306,7 +366,7 @@ const Vision = (() => {
       this.people.push({ t, p: people });
       while (this.people.length && this.people[0].t < t - 5) this.people.shift();
 
-      const near = [];
+      const near = []; this.px = px;
       this.balls = [];
       for (const b of bl) {
         const bw = b.x1 - b.x0 + 1, bh = b.y1 - b.y0 + 1, d = Math.sqrt(4 * b.a / Math.PI);
@@ -315,11 +375,19 @@ const Vision = (() => {
         if (d < Math.max(3, .45 * D) || d > 4.6 * D || asp > 2.2 || fill < .45) continue;
         this.balls.push(c);
       }
+      for (const b of this.peel()) {
+        const asp = Math.max(b.bw, b.bh) / Math.min(b.bw, b.bh); if (b.d < .6 * D || b.d > 1.9 * D || asp > 1.7 || b.a < .5 * (b.bw - 2) * (b.bh - 2)) continue; const c = { x: b.x, y: b.y, d: b.d, t }, dup = q => Math.hypot(q.x - c.x, q.y - c.y) < .5 * D;
+        if (!this.balls.some(dup)) this.balls.push(c); if (Math.abs(c.x - cx) < 3 * R && c.y > cy - 3 * R && c.y < cy + 3.2 * R && !near.some(dup)) near.push(c);
+      }
       this.track(t); this.settle(px, t);
+      // 一直在同一個地方出現的東西不是球：鏡頭轉過後，籃框邊緣常會留下忽隱忽現的殘影
+      this.fixed = this.fixed.filter(f => f.t > t - .6);
+      for (const c of near) { const f = this.fixed.find(f => Math.hypot(f.x - c.x, f.y - c.y) < .12 * R); if (!f) this.fixed.push({ x: c.x, y: c.y, t0: t, t, n: 1 }); else if (f.t !== t) { f.t = t; f.n++; } }
+      const ghost = c => this.fixed.some(f => f.n > 2 && t - f.t0 > .25 && Math.hypot(f.x - c.x, f.y - c.y) < .15 * R);
       let n = 0, k = 0; const x1 = Math.min(this.w, cx + .42 * R), y1 = Math.min(this.h, cy + R); // 籃網這一塊有多少像素在動
       for (let y = Math.max(0, cy + .12 * R | 0); y < y1; y++) for (let x = Math.max(0, cx - .42 * R | 0); x < x1; x++) { n++; k += this.mask[y * this.w + x]; }
       this.netLog.push([t, n ? k / n : 0]); while (this.netLog[0][0] < t - 2.5) this.netLog.shift();
-      return this.judge(near, t);
+      return this.judge(near.filter(c => !ghost(c)), t);
     }
 
     track(t) {
@@ -340,23 +408,23 @@ const Vision = (() => {
       }
       pairs.sort((a, b) => a[0] - b[0]);
       const used = new Set();
-      for (const [, k, c] of pairs) if (!used.has(k) && free.has(c)) { used.add(k); free.delete(c); k.pts.push(c); }
+      for (const [, k, c] of pairs) if (!used.has(k) && free.has(c)) { used.add(k); free.delete(c); k.pts.push(c); if (k.pts.length > 2) c.tone = this.tone(this.px, c); }
       this.tracks = this.tracks.filter(k => {
         const a = k.pts[k.pts.length - 1];
         if (t - a.t < .22) return true;
-        if (k.pts.length > 4 && a.y < 3 * a.d && k.vy < 0) this.gone.push(k); // 從畫面上緣飛出去
+        if (k.pts.length > 4 && k.vy < -2 * this.R) this.gone.push(k); // 往上飛的時候不見了：飛出畫面上緣，或背景太雜看不到
         return false;
       });
-      this.gone = this.gone.filter(k => t - k.pts[k.pts.length - 1].t < 1.8);
+      this.gone = this.gone.filter(k => t - k.pts[k.pts.length - 1].t < 2);
       for (const c of free) {
         const k = { pts: [c], vx: 0, vy: 0 };
         if (c.y < 3.5 * c.d) { // 從上緣回來，接回原本那條
-          const i = this.gone.findIndex(q => { const a = q.pts[q.pts.length - 1]; return Math.abs(c.x - (a.x + q.vx * (t - a.t) * .8)) < 3 * this.R; });
+          const i = this.gone.findIndex(q => { const a = q.pts[q.pts.length - 1]; return Math.abs(c.x - (a.x + q.vx * (t - a.t) * .8)) < 3 * this.R + .3 * Math.abs(q.vx) * (t - a.t); });
           if (i >= 0) k.before = this.gone.splice(i, 1)[0].pts;
         }
         this.tracks.push(k);
       }
-      if (this.tracks.length > 40) this.tracks.splice(0, this.tracks.length - 40);
+      if (this.tracks.length > 60) this.tracks = this.tracks.map((k, i) => [k.before ? 1e3 : k.pts.length - (t - k.pts.at(-1).t) * 60, i, k]).sort((a, b) => b[0] - a[0] || b[1] - a[1]).slice(0, 60).map(q => q[2]); // 觀眾多時雜點也多：留住追得久的
     }
 
     // 停在原地不動的小塊不是球（一開始就在畫面裡的東西離開後留下的殘影、閃爍的觀眾）：併入背景
@@ -374,10 +442,16 @@ const Vision = (() => {
       });
     }
 
-    // 球到籃框之後，籃網有沒有持續甩動。真的籃網進球時會整個翻起來，打框彈出則幾乎不動
-    swish(t0) {
-      const f = (a, b) => this.netLog.filter(q => q[0] >= t0 + a && q[0] <= t0 + b).map(q => q[1]).sort((x, y) => x - y), a = f(-.5, -.05), b = f(.08, .45);
-      const y = a.length > 2 && b.length > 3 && b[b.length * .4 | 0] - a[a.length >> 1] > .22; if (y) this.swung = true; return y;
+    // 球到籃框之後，籃網比平常多動了多少。真的進球時整個網會被拉開、翻起來，而且持續好幾格；打框彈出只有一瞬間
+    netRise(t0) {
+      const f = (a, b) => this.netLog.filter(q => q[0] >= t0 + a && q[0] <= t0 + b).map(q => q[1]).sort((x, y) => x - y), a = f(-.6, -.05), b = f(.02, .52);
+      return a.length < 3 || b.length < 4 ? null : b[Math.floor(b.length * .55)] - a[a.length >> 1];
+    }
+    // 籃網說了什麼：1 進球、-1 沒進、0 看不出來。每個球場的籃網和背景不同，用這次練習裡確定的進球校準門檻
+    netSays(t0) {
+      const r = this.rise = this.net === false ? null : this.netRise(t0); if (r == null) return 0;
+      const typ = this.swings.length ? [...this.swings].sort((x, y) => x - y)[this.swings.length >> 1] : 0, hi = typ > .1 ? Math.max(.09, Math.min(.2, typ * .5)) : .2;
+      return r > hi ? 1 : typ > .14 && r < typ * .28 ? -1 : 0;
     }
 
     // 去掉出手前拿在手上的部分：從最高點往回走到球不再快速上升
@@ -410,20 +484,33 @@ const Vision = (() => {
       return best && this.trim(best.before ? best.before.concat(best.pts) : best.pts);
     }
 
+    // 一出現就在籃框上方快速往下掉：前半段飛在畫面外，或被雜亂的背景蓋住
+    plunge(k) { const p = k.pts, a = p[0], b = p[Math.min(p.length - 1, 3)]; return a.y < this.cy - this.R && (b.y - a.y) / (b.t - a.t) > 4 * this.R; }
+    // 找出這顆球出手時的那段軌跡：照重力推算，飛這麼久應該剛好落到這裡
+    rejoin(k) {
+      const c = k.pts[0]; let best = -1, be = .55;
+      this.gone.forEach((q, i) => {
+        const a = q.pts[q.pts.length - 1], dt = c.t - a.t; if (dt < .05 || q === k) return; const g = this.g * (a.d + c.d) / 2 / this.D, top = Math.min(c.y - .2 * this.R, a.y - q.vy * q.vy / 2 / g), T = -q.vy / g + Math.sqrt(2 * Math.max(0, c.y - top) / g);
+        const e = Math.abs(Math.log(dt / T)) + Math.max(0, Math.abs(c.x - a.x - q.vx * .85 * dt) - 1.5 * this.R) / (2 * this.R + Math.abs(q.vx) * dt); if (e < be) { be = e; best = i; }
+      });
+      return best < 0 ? undefined : this.gone.splice(best, 1)[0].pts;
+    }
+
     // 這條軌跡是不是正往籃框落下的投籃
     isShot(k) {
-      const { R, D, cx, cy } = this, own = k.pts, all = this.trim(k.before ? k.before.concat(own) : own);
-      if (all.length < 7 || own.length < 3) return false;
+      if (!k.before && k.pts.length > 2 && this.plunge(k)) k.before = this.rejoin(k);
+      const { R, D, cx, cy } = this, own = k.pts, all = this.trim(k.before ? k.before.concat(own) : own), drop0 = !k.before && this.plunge(k);
+      if (own.length < 3 || all[all.length - 1].t - all[0].t < (drop0 ? .09 : .155) || all.length < (drop0 ? 3 : 4)) return false; // 用時間算，格率低時才不會漏
       const a = own[own.length - 1], b = own[own.length - 3], s = all[0];
       if (a.y <= b.y || Math.abs(a.x - cx) > 2.6 * R || a.y < cy - 2.2 * R || a.y > cy + .4 * R) return false;
       let top = 1e9; for (const p of all) if (p.y < top) top = p.y;
-      const drop = !k.before && own[0].y < 3.5 * own[0].d; // 高弧度的球從畫面上緣落下來
-      if (top > cy - .35 * R || (drop ? own[0].y > cy - 1.5 * R : s.y - top < .4 * R)) return false;
+      const drop = !k.before && (own[0].y < 3.5 * own[0].d || this.plunge(k)); // 高弧度的球從畫面上緣落下來
+      if (top > cy - .35 * R || (drop ? own[0].y > cy - R : s.y - top < .4 * R)) return false;
       const size = own.slice(-4).reduce((m, p) => m + p.d, 0) / Math.min(4, own.length);
       if (size > 1.75 * D) return false;
       const far = Math.hypot(s.x - cx, s.y - cy);
       if (far < 1.3 * R && s.y < cy + .3 * R && s.d < 1.3 * D) return false; // 從籃框彈起來的球
-      if (!k.before) { // 加速度要像重力
+      if (!k.before && !(drop0 && a.t - s.t < .3)) { // 加速度要像重力；只看到最後一小段時量不準，前面已經檢查過速度
         const m = all[all.length >> 1], h1 = m.t - s.t, h2 = a.t - m.t;
         const acc = 2 * ((a.y - m.y) / h2 - (m.y - s.y) / h1) / (h1 + h2);
         if (acc < .4 * this.g || acc > 4.5 * this.g) return false;
@@ -454,25 +541,39 @@ const Vision = (() => {
       return q.length ? { x: m(0), y: m(1), h, box: best, cut: m(1) >= this.h - 2 } : null;
     }
 
+    // 開始跟一球
+    open(k, t) {
+      const path = this.trim(k.before ? k.before.concat(k.pts) : k.pts);
+      const own = k.pts.slice(-6), md = a => a.sort((x, y) => x - y)[a.length >> 1], tones = own.map(p => p.tone).filter(Boolean);
+      this.shot = { tone: tones.length ? [0, 1, 2].map(i => md(tones.map(q => q[i]))) : null, d: md(own.map(p => p.d)), t, k, path, pre: path.length, feet: this.shooter(path[0]), hoop: path.slice(-3), n: k.pts.length };
+      return { type: 'start', path };
+    }
+
     judge(near, t) {
       const { R, cx, cy } = this;
       if (!this.shot) {
         if (t < this.quiet) return null;
         const k = this.tracks.find(k => k.pts[k.pts.length - 1].t === t && this.isShot(k));
         if (!k) return null;
-        const path = this.trim(k.before ? k.before.concat(k.pts) : k.pts);
-        this.shot = { t, k, path, pre: path.length, feet: this.shooter(path[0]), hoop: path.slice(-3), n: k.pts.length };
-        return { type: 'start', path: this.shot.path };
+        return this.open(k, t);
       }
       const s = this.shot, last = s.hoop[s.hoop.length - 1];
+      if (!s.at && !s.cross && !s.pend && t - s.t > .1) { // 跟著的東西一直沒到籃框，卻有另一顆球正飛過來：剛才跟錯了，換成這顆
+        const k = this.tracks.find(k => k !== s.k && k.pts[k.pts.length - 1].t === t && !k.pts.some(p => s.path.includes(p)) && this.isShot(k));
+        if (k) { const a = k.pts[0], d = a.t - last.t; if (!(d > 0 && d < .5 && Math.hypot(a.x - last.x, a.y - last.y) < (1 + 8 * d) * R)) return this.open(k, t); }
+      }
       // 籃框附近：優先接最像同一顆球的
-      let best = null, be = 1e9;
+      let best = null, be = 1e9; const old = s.old || [];
       const dt = t - last.t, prev = s.hoop[Math.max(0, s.hoop.length - 3)], span = Math.max(last.t - prev.t, 1e-3);
       const vx = (last.x - prev.x) / span, vy = (last.y - prev.y) / span;
       for (const c of near) {
-        const e = Math.min(Math.hypot(c.x - last.x - vx * dt, c.y - last.y - vy * dt), Math.hypot(c.x - last.x, c.y - last.y) * 1.2);
-        if (e < be && e < R * (1 + 4 * dt)) { be = e; best = c; }
+        let e = Math.min(Math.hypot(c.x - last.x - vx * dt, c.y - last.y - vy * dt), Math.hypot(c.x - last.x, c.y - last.y) * 1.2); const far = Math.hypot(c.x - last.x, c.y - last.y); if (e >= R * (1 + 4 * dt) || far > R * (.6 + 18 * dt)) continue; // 球不會飛超過每秒 8 公尺
+        const idle = old.some(o => Math.hypot(o.x - c.x, o.y - c.y) < .3 * R) && far > .5 * R; if (idle) continue; // 上一格就在那裡、而且離球很遠：是別的東西（人頭、看板）
+        const net = Math.abs(c.x - cx) < .55 * R && c.y > cy && c.y < cy + R; if (c.d < .55 * s.d && !net) continue; // 太小：雜點或反光。在籃網後面時球會被網子切碎，可以小一點
+        if (s.tone) { const q = this.tone(this.px, c), off = Math.hypot(q[0] - s.tone[0], q[1] - s.tone[1], q[2] - s.tone[2]); e += R * (Math.min(.6, Math.max(0, off - 12) / 60) + .5 * Math.min(1, Math.abs(Math.log(c.d / s.d)))); } // 大小或顏色不像這顆球：可能是籃板上的反光
+        if (e < be) { be = e; best = c; }
       }
+      s.old = near.filter(c => c !== best); (s.log ||= []).push([t, best]);
       if (best && !s.pend) { s.hoop.push(best); s.path.push(best); }
 
       const H = s.hoop, i = H.length - 1;
@@ -485,40 +586,60 @@ const Vision = (() => {
           s.outT = 0;
         } else if (b.y < cy - .1 * R) s.cross = null;
         const c = s.cross;
-        if (c && !s.outT && b.y > cy + .85 * R) {
+        if (c && !s.outT && b.y > cy + .85 * R && b.d > .6 * s.d) {
           s.off = Math.abs(b.x - cx) / R; s.outT = b.t;
           const free = c.v * (b.t - c.t) + this.g * (b.t - c.t) ** 2 / 2;
           s.slow = (b.y - cy) / Math.max(free, 1);
         }
       }
       if (best && !s.at && Math.hypot(best.x - cx, best.y - cy) < .9 * R) s.at = t;
-      const late = t - s.t, at = s.cross ? s.cross.t : s.at, end = (made, conf) => { // 沒進的話，等籃網的反應再下結論
-        const sure = made && conf > (this.web && this.swung ? .7 : .5); // 這個籃網進球會甩，沒甩的就不能只看軌跡
-        if (sure || !at || t >= at + .47 && !made) return at && !made && this.net !== false && this.swish(at) ? this.finish(true, .9, t) : this.finish(made, conf, t);
+      const late = t - s.t, at = s.cross ? s.cross.t : s.at, end = (made, conf) => { // 先等籃網的反應，再下結論
+        if (!at || t >= at + .5) return this.verdict(made, conf, at, t);
         s.pend = [made, conf, at]; return null;
       };
-      if (s.pend) { const [m, c, a] = s.pend; if (t < a + .47) return null; return this.net !== false && this.swish(a) ? this.finish(true, .9, t) : this.finish(m && !this.web, m && this.web ? .6 : c, t); }
-      if (at && t > at + .47 && !s.outT && this.net !== false && this.swish(at)) return this.finish(true, .9, t);
+      if (s.pend) { const [m, c, a] = s.pend; return t < a + .5 ? null : this.verdict(m, c, a, t); }
+      if (at && t > at + .5 && !s.outT && this.netSays(at) > 0) return this.finish(true, .9, t);
       if (s.outT) {
         // 有籃網時，進球會被網子拖慢；沒被拖慢多半是從籃框前面掉下去
         const c = s.cross, slowed = s.slow < .88;
-        const inside = c && c.x < .4 && (s.off < .5 || (s.off < .9 && s.slow < .8));
+        // 真的進網的球會被網子收在中間；掉在框前面的球會一路往外偏
+        const wide = s.wide = Math.max(0, ...s.path.slice(s.pre).filter(p => p.t > c?.t && p.y > cy + .35 * R && p.y < cy + 1.05 * R && p.d > .6 * s.d).map(p => Math.abs(p.x - cx) / R + .22 * (p.y - cy) / R - .5));
+        // 球在網子後面會被遮掉一部分；從框前面掉下去的球則一直是完整的
+        const thru = s.log.filter(q => c && q[0] > c.t && q[0] < s.outT && !(q[1] && q[1].y < cy + .1 * R)); s.veil = thru.length ? thru.filter(q => !q[1] || q[1].d < .82 * s.d).length / thru.length : null;
+        const inside = c && c.x < .4 && (s.off < .5 || (s.off < .9 && s.slow < .8 && wide < .15) || c.x < .32 && s.off < .9 && s.slow < .5); // 從中間穿過又被拖得很慢，只有籃網做得到
         if (!inside) return end(false, c && c.x < .5 && s.off < .75 ? .5 : .9);
-        if (this.net !== false && !slowed) return end(false, .5);
+        if (s.veil >= .5 && c.x < .32) return end(true, .85);
+        if (this.net !== false && !slowed && !(s.veil == null && c.x < .3 && s.off < .4)) return end(false, .5); // 中間那幾格剛好沒拍到時，看進出的位置
         return end(true, this.net === false ? .7 : s.bounce || s.off >= .5 ? .65 : .95);
       }
       if (best && best.y > cy + .5 * R && Math.abs(best.x - cx) > .95 * R) return end(false, .92);
       if (late > 2.2 || (t - last.t > .7 && late > .7)) {
         // 從框中央落下後就看不到：通常是進球後被站在籃下方向的人擋住
-        const hid = s.cross && s.cross.x < .36;
-        return end(!!hid && !this.web, hid && !this.web ? .5 : hid ? .7 : .8);
+        const hid = s.cross && s.cross.x < .36; return this.verdict(!!hid, hid ? .5 : .8, at, t);
       }
       return null;
     }
 
+    // 影片播完了但最後一球還沒下結論：用已經看到的部分判斷
+    flush() {
+      const s = this.shot, t = this.lastT; if (!s) return null; if (s.pend) return this.verdict(...s.pend, t); const at = s.cross ? s.cross.t : s.at; if (!at) return null;
+      const hid = !!s.cross && s.cross.x < .36 && !s.bounce; return this.verdict(hid, .5, at, t);
+    }
+    // 軌跡和籃網一起下結論
+    verdict(made, conf, at, t) {
+      const n = at ? this.netSays(at) : 0, s = this.shot;
+      if (n > 0) return this.finish(true, made ? Math.max(conf, .95) : .8, t);
+      if (!made && s.cross?.x < .32 && this.rise > .11) return this.finish(true, .7, t); // 從中間穿過、籃網也跟著動，只是球離開時沒看清楚
+      if (n < 0 && made) return this.finish(conf > .9 && this.rise > .03 || s.veil >= .5, .6, t);
+      if (made && s.veil != null && s.veil < .1 && this.rise != null && this.rise < .03) return this.finish(false, .7, t); // 球從頭到尾都完整、籃網也沒動：是從籃框前面掉下去的空氣球
+      if (made && conf < .7 && this.web && this.rise != null && this.rise < .06) return this.finish(false, .6, t);
+      return this.finish(made, conf, t);
+    }
+
     finish(made, conf, t) {
-      const s = this.shot, t0 = s.path[0].t; this.shot = null; this.quiet = t + .7; this.tracks = [];
-      const o = { type: 'shot', made, conf, path: s.path, pre: s.pre, t, t0, box: s.feet && s.feet.box, pos: null };
+      const s = this.shot, t0 = s.path[0].t; this.shot = null; if (made && conf >= .9 && this.rise > .06) { this.swings.push(this.rise); if (this.swings.length > 9) this.swings.shift(); }
+      this.why = { x: s.cross?.x, off: s.off, slow: s.slow, veil: s.veil, wide: s.wide, bounce: !!s.bounce, rise: this.rise, at: s.cross?.t ?? s.at }; this.rise = null; this.quiet = t + .7; this.tracks = [];
+      const o = { type: 'shot', base: this.base.slice(), made, conf, path: s.path, pre: s.pre, t, t0, box: s.feet && s.feet.box, pos: null };
       let near = null;
       if (s.feet && !s.feet.cut && this.H) {
         const c = project(this.H, s.feet.x, s.feet.y), ok = c[1] > -1.7 && c[1] < 13 && Math.abs(c[0]) < 9;
@@ -589,30 +710,40 @@ const Vision = (() => {
       const g = gr.find(g => c[2] - g.y1 <= 2 && c[3] > .84 * g.L && c[3] < 1.19 * g.L && Math.min(c[1], g.x1) - Math.max(c[0], g.x0) > .7 * c[3]);
       if (g) { g.y1 = c[2]; g.rows.push(c); if (c[3] > g.L) { g.L = c[3]; g.x0 = c[0]; g.x1 = c[1]; } } else gr.push({ x0: c[0], x1: c[1], y0: c[2], y1: c[2], L: c[3], rows: [c] });
     }
-    const flat = (x0, x1, y0, y1) => { let n = 0, k = 0, tex = 0; for (let y = Math.max(0, y0 | 0); y < Math.min(h, y1); y++) for (let x = Math.max(1, x0 | 0); x < Math.min(w, x1); x++) { const j = (y * w + x) * 4, r = px[j], g = px[j + 1], b = px[j + 2]; n++; if (Math.max(r, g, b) - Math.min(r, g, b) < 48) k++; tex += Math.abs(g - px[j - 3]); } return n ? [k / n, tex / n] : [0, 0]; };
+    let step = 1; // 大塊的區域隔幾點取樣就夠
+    const flat = (x0, x1, y0, y1) => { let n = 0, k = 0, tex = 0; for (let y = Math.max(0, y0 | 0); y < Math.min(h, y1); y += step) for (let x = Math.max(1, x0 | 0); x < Math.min(w, x1); x += step) { const j = (y * w + x) * 4, r = px[j], g = px[j + 1], b = px[j + 2]; n++; if (Math.max(r, g, b) - Math.min(r, g, b) < 48) k++; tex += Math.abs(g - px[j - 3]); } return n ? [k / n, tex / n] : [0, 0]; };
     // 框下方最亮的那些低彩度像素（網線）有多亮
-    const pale = (x0, x1, y0, y1) => { const v = []; for (let y = Math.max(0, y0 | 0); y < Math.min(h, y1); y++) for (let x = Math.max(0, x0 | 0); x < Math.min(w, x1); x++) { const j = (y * w + x) * 4, r = px[j], g = px[j + 1], b = px[j + 2]; v.push(Math.max(r, g, b) - Math.min(r, g, b) < 70 ? Math.min(r, g, b) : 0); } v.sort((a, b) => a - b); return v.length ? v[Math.floor(v.length * .8)] : 0; };
+    const pale = (x0, x1, y0, y1) => { const v = []; for (let y = Math.max(0, y0 | 0); y < Math.min(h, y1); y += step) for (let x = Math.max(0, x0 | 0); x < Math.min(w, x1); x += step) { const j = (y * w + x) * 4, r = px[j], g = px[j + 1], b = px[j + 2]; v.push(Math.max(r, g, b) - Math.min(r, g, b) < 70 ? Math.min(r, g, b) : 0); } v.sort((a, b) => a - b); return v.length ? v[Math.floor(v.length * .8)] : 0; };
+    const reds = (x0, x1, y0, y1) => { let n = 0, k = 0; for (let y = Math.max(0, y0 | 0); y < Math.min(h, y1); y += step) for (let x = Math.max(0, x0 | 0); x < Math.min(w, x1); x += step) { n++; const j = (y * w + x) * 4; k += px[j] - Math.max(px[j + 1], px[j + 2]) > 34 ? 1 : 0; } return n ? k / n : 0; };
     const out = [];
     for (const g of gr) {
-      const L = g.L, tall = g.y1 - g.y0 + 1, cx = (g.x0 + g.x1) / 2; if (tall > L * .75) continue;
+      const L = g.L, tall = g.y1 - g.y0 + 1, cx = (g.x0 + g.x1) / 2; if (tall > L * .75) continue; step = L > 72 ? 3 : L > 40 ? 2 : 1;
       const good = g.rows.filter(r => r[3] > .85 * L), y = good[good.length >> 1][2];
+      // 籃框是孤立的一小條紅色；油漆區、布條、看板的上下左右還會有紅色。允許一邊有（支架或籃板方框）
+      const ra = [reds(cx - .7 * L, cx + .7 * L, y - 1.3 * L, y - .35 * L), reds(cx - .7 * L, cx + .7 * L, g.y1 + .9 * L, g.y1 + 1.7 * L), reds(g.x0 - 1.1 * L, g.x0 - .3 * L, y - .3 * L, y + .5 * L), reds(g.x1 + .3 * L, g.x1 + 1.1 * L, y - .3 * L, y + .5 * L)].sort((a, b) => a - b);
+      const alone = Math.max(.12, 1 - 4 * (ra[0] + ra[1] + ra[2])) * (y < .52 * h ? 1 : Math.max(.3, 1 - 4 * (y / h - .52))); // 籃框高過鏡頭，不會在畫面下方
+      if (alone < .2 && !near) continue;
       const up = flat(cx - .7 * L, cx + .7 * L, y - 1.5 * L, y - .5 * L), dn = flat(cx - .35 * L, cx + .35 * L, g.y1 + 2, y + .75 * L);
       // 籃網：框的正下方有偏白的網線，比兩旁亮；籃框本身是很飽和的橘紅色
       const net = pale(cx - .32 * L, cx + .32 * L, g.y1 + 2, y + .75 * L) - Math.max(pale(cx - 1.25 * L, cx - .7 * L, g.y1 + 2, y + .75 * L), pale(cx + .7 * L, cx + 1.25 * L, g.y1 + 2, y + .75 * L));
       let sat = 0; for (let x = g.x0; x <= g.x1; x++) { const q = (y * w + x) * 4; sat += px[q] - px[q + 1]; } sat /= L * 120;
-      const hue = Math.min(1, sat) ** 1.5, web = .25 + Math.max(0, Math.min(1, net / 45));
-      let s = 1.7 * Math.exp(-(((cx / w - .5) / .45) ** 2)) * Math.exp(-((Math.log(L / w / .03) / .75) ** 2)) * (.4 + .6 * up[0]) * hue * web;
+      const hue = Math.min(1, sat) ** 1.5;
+      // 白牆或透明籃板前的白網不會比兩旁亮，改看網線的紋理
+      const side = Math.min(flat(g.x0 - 1.1 * L, g.x0 - .4 * L, g.y1 + 2, y + .75 * L)[1], flat(g.x1 + .4 * L, g.x1 + 1.1 * L, g.y1 + 2, y + .75 * L)[1]), web = .25 + Math.max(0, Math.min(1, net / 45), .8 * Math.min(1, (dn[1] - side) / 9));
+      let s = 1.7 * alone * Math.exp(-(((cx / w - .5) / .45) ** 2)) * Math.exp(-((Math.log(L / w / .03) / .75) ** 2)) * (.4 + .6 * up[0]) * hue * web;
       if (near) s = (.4 + up[0]) * (.2 + hue) * web * Math.exp(-((Math.hypot(cx - near[0], y - near[1]) / (w * .025)) ** 2));
-      out.push({ rim: [[g.x0, y], [g.x1, y]], L, s, f: [up[0], dn[1], net, sat] });
+      out.push({ rim: [[g.x0, y], [g.x1, y]], L, s, f: [up[0], dn[1], net, sat, alone, side] });
     }
     out.sort((a, b) => b.s - a.s);
     if (!out.length) return null;
     // 籃板上的方框也是橘紅色：同一直線上取最下面、下方有籃網的那條
     let b = out[0];
     for (const q of out) { const c0 = (b.rim[0][0] + b.rim[1][0]) / 2, c1 = (q.rim[0][0] + q.rim[1][0]) / 2, dy = q.rim[0][1] - b.rim[0][1]; if (Math.abs(c0 - c1) < .4 * b.L && dy > 0 && dy < 1.4 * b.L && q.L > .64 * b.L && q.s > .25 * b.s) b = { ...q, s: Math.max(q.s, b.s) }; }
+    // 細籃框每一列的長度差很多：同一個籃框取最寬的那條，寬度才準
+    for (const q of out) if (q.L > b.L && q.L < 1.8 * b.L && q.s > .3 * b.s && Math.abs(q.rim[0][1] - b.rim[0][1]) < .35 * q.L && q.rim[0][0] < b.rim[0][0] + .25 * b.L && q.rim[1][0] > b.rim[1][0] - .25 * b.L) b = { ...q, s: b.s };
     const o = out.find(q => Math.abs(q.rim[0][0] - b.rim[0][0]) > b.L * 1.5 || Math.abs(q.rim[0][1] - b.rim[0][1]) > b.L * 2);
     const net = ring(px, w, h, b.rim, red);
-    return { rim: net || b.rim, hoop: !!net && b.f[3] > .5, score: b.s, sure: b.s > .35 && (!o || b.s > o.s * 1.5) };
+    return { rim: net || b.rim, web: !!net && b.f[3] > .5, hoop: !!net && b.f[3] > .5 || b.s > .45 && b.f[4] > .85, score: b.s, sure: b.s > .35 && (!o || b.s > o.s * 1.5) };
   }
 
   // 橘紅色橫條可能含到後面的支架，左右緣改用籃網最上面那一圈的寬度

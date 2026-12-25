@@ -8,7 +8,7 @@ const Moves = (() => {
   class Tracker {
     constructor(det) { this.bind(det); this.hits = []; }
     // 重新對準後會換一個偵測器，已經數到的運球要留著
-    bind(det) { this.det = det; this.F = []; this.k = 0; this.color = null; this.seen = []; }
+    bind(det) { this.det = det; this.F = []; this.k = 0; this.color = null; this.seen = []; det.onshift = (a, b) => { for (const f of this.F) { for (const q of f.c) q.x += a, q.y += b; for (const q of f.men) q.x += a, q.x0 += a, q.x1 += a, q.y0 += b, q.y1 += b; } for (const q of this.hits) q.x += a; }; }
 
     // 每一格呼叫一次，在 det.process 之後。回傳這一格有沒有新的落地
     see(px, t) {
