@@ -172,14 +172,27 @@ const Vision = (() => {
       this.onshift?.(a, b);
     }
 
+    // 螢幕錄影常有幾個像素的白邊或黑邊：它不會跟著鏡頭轉，會被當成一直在動的東西，還會把人連成一片，所以當作畫面外。
+    // 寬的單色區塊可能是夜空或白牆，球會飛過去，不能排除
+    frame(px) {
+      const { w, h } = this, lum = (x, y) => { const j = (y * w + x) * 4; return (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8; };
+      const side = (len, across, at) => { // 從邊緣往內數，有幾條線是整條同一個顏色
+        const line = i => { let lo = 255, hi = 0; for (let k = Math.round(across * .06); k < across * .94; k += 3) { const v = at(i, k); if (v < lo) lo = v; if (v > hi) hi = v; } return [lo, hi]; };
+        const [a, b] = line(0), max = len * .035; let n = 1; if (b - a > 10) return 0;
+        for (; n < max; n++) { const [lo, hi] = line(n); if (hi - lo > 10 || Math.abs(lo - a) > 10) return n + 2; }
+        return 0;
+      };
+      return [side(w, h, (i, k) => lum(i, k)), side(h, w, (i, k) => lum(k, i)), side(w, h, (i, k) => lum(w - 1 - i, k)), side(h, w, (i, k) => lum(k, h - 1 - i))];
+    }
+
     segment(px, dt) {
       const { w, h, by, br, bb, prev, still, mask, known } = this, n = w * h;
       const first = this.frames === 0, warm = this.frames < 12, rate = warm ? 0.25 : 0.04;
       const absorb = Math.max(60, Math.round(8 / Math.max(dt, 0.01)));
       let count = 0;
-      const { dx: mx, dy: my } = this.lock, xa = Math.max(0, -mx), xb = Math.min(w, w - mx);
+      const { dx: mx, dy: my } = this.lock, [el, et, er, eb] = first || !this.edge ? this.edge = this.frame(px) : this.edge, xa = Math.max(0, el - mx), xb = Math.min(w, w - er - mx);
       for (let v = 0; v < h; v++) {
-        const o = v * w, on = v + my >= 0 && v + my < h, a = on ? xa : w, z = on ? xb : w;
+        const o = v * w, on = v + my >= et && v + my < h - eb, a = on ? xa : w, z = on ? xb : w;
         for (let x = 0; x < w; x++) if (x < a || x >= z) { mask[o + x] = 0; known[o + x] = 0; } else x = z - 1; // 移出畫面的邊緣
         for (let i = o + a, e = o + z, j = ((v + my) * w + a + mx) * 4; i < e; i++, j += 4) {
           const r = px[j], g = px[j + 1], b = px[j + 2], y = (r * 77 + g * 150 + b * 29) >> 8;
@@ -204,7 +217,28 @@ const Vision = (() => {
       }
       this.frames++;
       if (count > n * 0.45) { this.frames = 0; this.tracks = []; this.shot = null; this.moved = true; return false; }
+      if (this.frames % 4 === 0) this.haunt(px);
       return this.frames > 3;
+    }
+
+    // 殘影：開始時站在畫面裡的人會被當成背景，走開後原地留下一個人形，會和真的人黏在一起。
+    // 把前景切成顏色相近的小塊，看它的外緣：現在的畫面和旁邊連得起來、背景卻接不上，就是殘影，馬上改成現在的樣子
+    haunt(px) {
+      const { w, h, mask, known, prev, by, br, bb, R, cx, cy, lock } = this, n = w * h, tag = this.tag ||= new Uint8Array(n), Q = this.pile ||= new Int32Array(n), off = lock.dy * w + lock.dx;
+      const hx0 = cx - 1.3 * R, hx1 = cx + 1.3 * R, hy0 = cy - 1.6 * R, hy1 = cy + 1.6 * R, red = i => px[(i + off) * 4] - prev[i], side = [1, -1, w, -w]; tag.fill(0);
+      for (let s = 3 * w; s < n - 3 * w; s++) {
+        if (!mask[s] || tag[s]) continue; let a = 0, z = 1, now = 0, was = 0, near = 0; Q[0] = s; tag[s] = 1;
+        while (a < z) {
+          const i = Q[a++], y = prev[i], c = red(i), x = i % w; if (x < 3 || x > w - 4 || i < 3 * w || i >= n - 3 * w) continue;
+          for (const d of side) {
+            const k = i + d; if (mask[k]) { const e = prev[k] - y, f = red(k) - c; if (e < 7 && e > -7 && f < 8 && f > -8) { if (!tag[k]) { tag[k] = 1; Q[z++] = k; } } else if (Math.abs(e) + Math.abs(f) > 18) near++; continue; }
+            const q = i + 3 * d; if (!known[q] || mask[q]) continue; const e = Math.abs(y - prev[q]) + Math.abs(c - red(q)) > 18, f = Math.abs(by[i] - by[q]) + Math.abs(br[i] - br[q]) > 18; if (e && !f) now++; else if (f && !e) was++;
+          }
+        }
+        if (z < 12 || was < 4 || was < 1.5 * (now + near)) continue; // 人只移動一點點時，前緣和後緣都會各有一半不像，留著不動
+        const u = s % w, v = (s - u) / w; if (u > hx0 && u < hx1 && v > hy0 && v < hy1) continue; // 籃框和籃網另外處理
+        for (let q = 0; q < z; q++) { const i = Q[q], j = (i + off) * 4, y = prev[i]; mask[i] = 0; by[i] = y; br[i] = px[j] - y; bb[i] = px[j + 2] - y; this.still[i] = 0; }
+      }
     }
 
     // 校正：籃框兩點、禁區四點、球場尺寸
@@ -314,8 +348,8 @@ const Vision = (() => {
           big.splice(j, 1); j = big.length;
         }
       }
-      for (const s of bl) if (s.a <= min && s.a > this.D * this.D * .08) for (const A of big) // 補回小碎塊（腳、手）
-        if (s.sx / s.a > A.x0 - this.D * .3 && s.sx / s.a < A.x1 + this.D * .3 && s.y0 > A.y1 && s.y0 - A.y1 < (A.y1 - A.y0) * .45) A.y1 = s.y1;
+      for (const s of bl) if (s.a <= min && s.a > this.D * this.D * .08 && Math.min(s.x1 - s.x0, s.y1 - s.y0) > this.D * .15) for (const A of big) // 補回小碎塊（腳、手），但不要地上的細線
+        if (s.sx / s.a > A.x0 - this.D * .3 && s.sx / s.a < A.x1 + this.D * .3 && s.y0 > A.y1 && s.y0 - A.y1 < (A.y1 - A.y0) * .25) A.y1 = s.y1;
       return big.filter(b => b.y1 - b.y0 > this.R * 1.9 && b.y1 > this.cy + this.R * 2.5);
     }
     feetX(p) { // 最下方 8% 的前景中心
@@ -524,7 +558,7 @@ const Vision = (() => {
         if (f.t < t0 - .25 || f.t > t0 + .1) continue;
         for (const p of f.p) {
           const h = p.y1 - p.y0, mx = (p.x0 + p.x1) / 2, dx = Math.abs(p0.x - mx);
-          if (dx > h * .7 || p0.y > p.y0 + h * .55 || p0.y < p.y0 - h * .9) continue;
+          if (dx > h * .7 || p0.y > p.y0 + h * .55 || p0.y < p.y0 - h * .9 || p0.d > h * .29) continue; // 球比這個人該拿的球大一倍以上：出手的人在畫面外，這是後面的別人
           const e = dx + Math.abs(p0.y - p.y0) * .5 + Math.abs(f.t - t0) * h * .5;
           if (e < bd) { bd = e; best = p; }
         }
