@@ -22,17 +22,18 @@ const Live = (() => {
 
   function open(src, extra = {}) {
     const c = Store.cfg;
-    L = { src, step: 'run', secs: 0, run: false, spot: null, undo: [], trail: [], ring: [], ...extra,
+    L = { src, step: 'run', secs: 0, run: false, spot: null, undo: [], trail: [], ring: [], side: src === 'camera' && Duo.joining(), ...extra,
       s: { id: uid('s'), start: Date.now(), secs: 0, drill: 'mix', auto: 1, player: c.player, place: '', tags: [], note: '', src, court: c.court, shots: [] } };
     try { L.audio = new (self.AudioContext || self.webkitAudioContext)(); L.audio.resume(); } catch {}
-    const el = $('#live'); el.hidden = false; el.className = src === 'manual' ? 'manual' : ''; L.tries = 0; document.body.style.overflow = 'hidden';
-    el.innerHTML = `<div class="bar1"><span id="clock" class="num">0:00</span><select id="camSel" aria-label="${_('Choose camera', '選擇鏡頭')}" hidden></select><button id="bVoice" aria-pressed="false" hidden>${_('Voice', '語音')}</button><button id="bCal" hidden>${_('Re-align', '重新對準')}</button><button id="bSnd">${snd()}</button><button id="bPick" ${src === 'file' ? '' : 'hidden'}>${_('Change video', '換影片')}</button><button id="bX" ${src === 'manual' ? 'hidden' : ''} aria-label="${_('Close', '關閉')}">✕</button></div>
+    const el = $('#live'); el.hidden = false; el.className = src === 'manual' ? 'manual' : L.side ? 'side' : ''; L.tries = 0; document.body.style.overflow = 'hidden';
+    el.innerHTML = `<div class="bar1"><span id="clock" class="num">0:00</span><select id="camSel" aria-label="${_('Choose camera', '選擇鏡頭')}" hidden></select><button id="bVoice" aria-pressed="false" hidden>${_('Voice', '語音')}</button><button id="bDuo" hidden></button><button id="bCal" hidden>${_('Re-align', '重新對準')}</button><button id="bSnd">${snd()}</button><button id="bPick" ${src === 'file' ? '' : 'hidden'}>${_('Change video', '換影片')}</button><button id="bX" ${src === 'manual' ? 'hidden' : ''} aria-label="${_('Close', '關閉')}">✕</button></div>
     <div id="stage"><video id="vid" playsinline muted hidden></video><canvas id="ov"></canvas><canvas id="loupe" width="150" height="150" hidden></canvas><p id="msg" hidden></p></div>
     <div id="side"><div id="readyBox" hidden></div><div id="calBox" hidden><p id="calTxt"></p><div class="ctl"><button id="calBack"></button><button id="calOk"></button></div></div>
     <div id="runBox"><div id="score"><b class="num" id="sN">0/0</b><b class="num p" id="sP">–</b></div><div id="last"></div><div class="mm"><button id="bOut">${_('Miss', '沒進')}</button><button id="bIn">${_('Make', '進')}</button></div><div class="ctl"><button id="bUndo" disabled>${_('Undo', '復原')}</button><button id="bPause">${_('Pause', '暫停')}</button><button id="bEnd">${_('Finish', '結束')}</button></div></div></div>`;
     $('#bIn').onclick = () => manual(1); $('#bOut').onclick = () => manual(0); $('#bUndo').onclick = undo;
     $('#bPause').onclick = () => pause(L.run); $('#bEnd').onclick = finish; $('#calOk').onclick = calNext;
     $('#calBack').onclick = () => { if (L.step === 'lane') { L.step = 'rim'; calUI(); } else if (L.began) startRun(); else find(); };
+    $('#bDuo').onclick = () => { if (!Duo.on) Duo.pair(); }; Duo.changed();
     $('#bCal').onclick = () => find(_('Re-aligning…', '重新對準中…'));
     $('#bPick').onclick = () => $('#pick').click(); $('#bX').onclick = close; if (src === 'manual') $('#bVoice').hidden = !CANVOICE;
     $('#bVoice').onclick = voice; $('#bSnd').onclick = e => { c.sound = !c.sound; Store.saveCfg(); e.target.textContent = snd(); };
@@ -45,7 +46,7 @@ const Live = (() => {
     if (L.src !== 'manual') draw();
   }
   function pause(on) {
-    L.run = !on; $('#bPause').textContent = on ? _('Resume', '繼續') : _('Pause', '暫停');
+    L.run = !on; if (L.src === 'camera' && !L.side) Duo.run(!on); $('#bPause').textContent = on ? _('Resume', '繼續') : _('Pause', '暫停');
     if (L.src === 'file') $('#vid').playbackRate = L.rate ||= .5; if (L.src === 'file') on ? $('#vid').pause() : $('#vid').play().catch(() => {});
     if (on && L.step === 'run') say(_('Paused', '已暫停')); else say('');
   }
@@ -93,12 +94,12 @@ const Live = (() => {
     Pose.load().catch(e => console.warn('pose', e)); // 對準籃框的時候先載入骨架模型
     L.el = el; el.hidden = false; const [w, hh] = size(); L.asp = w / hh;
     L.pw = 960; if (w < 960 || L.asp < 1) L.pw = Math.min(w, L.asp < 1 ? 720 : 960);
-    find(); if (!L.loop) { L.loop = 1; loop(); }
+    if (L.side && !Duo.on) Duo.join(L); else find(); if (!L.loop) { L.loop = 1; loop(); }
   }
 
   // ---- 自動對準：找籃框，再讓球場線貼合地上的白線 ----
   function find(t) {
-    L.step = 'find'; L.run = false; L.tries = 0; L.seen = []; L.rim = L.lane = null; L.det = null; $('#calBox').hidden = $('#readyBox').hidden = true; $('#runBox').hidden = !L.began; $('#bCal').hidden = true;
+    L.step = 'find'; L.run = false; L.tries = 0; L.seen = []; L.rim = L.lane = null; L.det = null; $('#calBox').hidden = true; if (!L.side) $('#readyBox').hidden = true; $('#runBox').hidden = !L.began; $('#bCal').hidden = true;
     if (L.src === 'file' && L.began) $('#vid').pause();
     say(t || _('Looking for the hoop…', '正在找籃框…')); clearTimeout(L.ft); L.ft = setTimeout(seek, L.src === 'camera' ? 700 : 60);
   }
@@ -112,7 +113,7 @@ const Live = (() => {
     if (Math.hypot(c[0], c[1]) < 9 || vis < 3) return 'basic'; return yaw < .5 ? 'full' : yaw < 1.1 ? 'wing' : 'spots';
   }
   async function lock(f, a, W, H) {
-    const n = p => [p[0] / W, p[1] / H], l = L; L.tier = tierOf(a, W, H); L.rim = (L.tier === 'basic' ? f.rim : a.rim).map(n); L.lane = L.tier === 'basic' ? null : a.lane.map(n); L.calibrated = true; L.lockT = performance.now(); L.step = 'ready'; L.web = !!f.hoop; if (a?.good || f.tap || f.hoop) L.sure = true;
+    const n = p => [p[0] / W, p[1] / H], l = L; L.tier = tierOf(a, W, H); L.rim = (L.tier === 'basic' ? f.rim : a.rim).map(n); L.lane = L.tier === 'basic' ? null : a.lane.map(n); L.calibrated = true; L.lockT = performance.now(); L.step = 'ready'; L.acam = a?.good ? a.cam : null; L.web = !!f.hoop; if (a?.good || f.tap || f.hoop) L.sure = true;
     if (L.tier === 'basic' && L.est) guess(L.est);
     if (L.src === 'file' && !L.began) {
       const v = $('#vid'); if (v.currentTime > .02) { v.currentTime = 0; await new Promise(r => { v.onseeked = r; setTimeout(r, 1500); }); if (L !== l || l.step !== 'ready') return; }
@@ -146,18 +147,21 @@ const Live = (() => {
       [[_('Yes, that’s the hoop', '對，是籃框'), () => { L.sure = true; ready(); }], [_('No', '不是'), lost]]);
   }
   function lost() {
+    if (L.side) { L.step = 'form'; L.run = false; L.rim = L.lane = null; L.tries = 0; say(''); clearTimeout(L.ft); L.ft = setTimeout(() => L?.step === 'form' && find(), 6000); return; } // 看不到籃框也沒關係，照樣量姿勢
     L.step = 'tap'; L.run = false; L.rim = L.lane = null; clearTimeout(L.ft); const f = L.src === 'file';
     panel(_('No hoop found', '找不到籃框'), f ? _('Nothing can be tracked without a hoop in the video. If there is one, tap it on the picture.', '影片裡沒有籃框就沒辦法記錄。如果有拍到，請直接點畫面上的籃框。') : _('Point the camera at the hoop and look again, or tap the hoop on the picture.', '請把鏡頭對準籃框再找一次，或直接點畫面上的籃框。'),
       f ? [other(), [_('Look again', '再找一次'), () => find()]] : [[_('Look again', '再找一次'), () => find()]]);
   }
   // 開始前：告訴使用者這個位置測得到哪些數據
   function ready() {
+    if (L.side) return L.sure ? startRun() : lost();
     L.step = 'ready'; L.run = false; say(''); $('#runBox').hidden = $('#calBox').hidden = true; if (!L.sure) return confirmHoop(); const b = $('#readyBox'), t = L.tier, W = 960, R = (L.rim[1][0] - L.rim[0][0]) * W, top = (L.rim[0][1] + L.rim[1][1]) / 2 * W / L.asp / R; b.hidden = false;
+    const has = k => TIER[t].includes(k) || Duo.can(k);
     const head = { full: ['Great spot. It tracks everything.', '位置很好，全部都測得到'], wing: ['Good spot. Everything but form.', '位置不錯，除了姿勢都測得到'], spots: ['This spot tracks makes and shot locations', '這個位置測得到命中和站位'], est: ['Makes are tracked. Shot spots are estimated.', '命中會實測，投籃點用推估'], basic: ['This spot only tracks makes and misses', '這個位置只測得到命中和沒進'] }[t];
     const warn = R < 14 ? _('The hoop is very small in frame, so some shots may be missed. Move closer or use the 1x lens.', '籃框在畫面裡太小，有些球可能追不到。請靠近一點，或用 1 倍鏡頭。') : top < 5 ? _('There’s little room above the hoop, so high shots may be missed. Tilt up or move back.', '籃框上方空間太少，高弧度的球可能會漏掉。請往上仰或往後退。') : '';
-    b.innerHTML = `<h2>${_(...head)}</h2><ul class="can">${Object.entries(CAN).map(([k, n]) => `<li class="${TIER[t].includes(k) ? 'y' : 'n'}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="${TIER[t].includes(k) ? 'M4 10.5l4 4 8-9' : 'M5 5l10 10M15 5L5 15'}"/></svg>${_(...n)}${t === 'est' && k === 'spots' ? _(' (estimated)', '（推估）') : ''}<span class="vh">${TIER[t].includes(k) ? _(': yes', '：可以') : _(': no', '：不行')}</span></li>`).join('')}</ul>${warn ? `<p class="warn">${warn}</p>` : ''}${t === 'basic' ? `<div class="est"><p>${_('Want shot spots anyway? They can be estimated from how near or far the ball looks and where you are relative to the hoop.', '還是想要投籃點嗎？可以用球看起來的遠近，和你相對籃框的位置來推估。')}</p><button id="rEst">${_('Estimate my spots', '推估投籃點')}</button></div>` : t === 'est' ? `<div class="est"><p>${_('Expect spots to be off by about half a metre to a metre. They get better after your first few shots.', '投籃點大約會差半公尺到一公尺，投幾球之後會更準。')}</p><div class="ctl"><button id="rEst">${_('Move camera spot', '改鏡頭位置')}</button><button id="rNo">${_('Don’t estimate', '不要推估')}</button></div></div>` : ''}${t === 'full' ? '' : `<p class="mut sm">${_('To track everything, set the camera at half court facing the hoop, with the whole paint and its lines in frame.', '想測到全部，請把鏡頭放在中線正對籃框，並拍到整個禁區和地上的線。')}</p>`}${L.src === 'demo' ? `<p class="mut sm">${_('This is a simulated gym. Tap Finish after a few shots.', '這是模擬畫面。看幾球後按「結束」。')}</p>` : ''}
-    <button class="pri" id="rGo">${_('Start', '開始')}</button><div class="ctl"><button id="rRe">${_('Check again', '重新檢查')}</button><button id="rFix">${_('Adjust', '手動調整')}</button></div>`;
-    $('#rGo').onclick = startRun; if ($('#rEst')) $('#rEst').onclick = askSpot; if ($('#rNo')) $('#rNo').onclick = () => { L.est = L.cam = null; L.tier = 'basic'; ready(); };
+    b.innerHTML = `<h2>${Duo.on ? _('Two phones are ready', '兩台都準備好了') : _(...head)}</h2><ul class="can">${Object.entries(CAN).map(([k, n]) => `<li class="${has(k) ? 'y' : 'n'}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="${has(k) ? 'M4 10.5l4 4 8-9' : 'M5 5l10 10M15 5L5 15'}"/></svg>${_(...n)}${t === 'est' && k === 'spots' ? _(' (estimated)', '（推估）') : ''}<span class="vh">${has(k) ? _(': yes', '：可以') : _(': no', '：不行')}</span></li>`).join('')}</ul>${warn ? `<p class="warn">${warn}</p>` : ''}${t === 'basic' ? `<div class="est"><p>${_('Want shot spots anyway? They can be estimated from how near or far the ball looks and where you are relative to the hoop.', '還是想要投籃點嗎？可以用球看起來的遠近，和你相對籃框的位置來推估。')}</p><button id="rEst">${_('Estimate my spots', '推估投籃點')}</button></div>` : t === 'est' ? `<div class="est"><p>${_('Expect spots to be off by about half a metre to a metre. They get better after your first few shots.', '投籃點大約會差半公尺到一公尺，投幾球之後會更準。')}</p><div class="ctl"><button id="rEst">${_('Move camera spot', '改鏡頭位置')}</button><button id="rNo">${_('Don’t estimate', '不要推估')}</button></div></div>` : ''}${t === 'full' ? '' : `<p class="mut sm">${_('To track everything, set the camera at half court facing the hoop, with the whole paint and its lines in frame.', '想測到全部，請把鏡頭放在中線正對籃框，並拍到整個禁區和地上的線。')}</p>`}${L.src === 'camera' && Duo.on ? Duo.card() : ''}${L.src === 'demo' ? `<p class="mut sm">${_('This is a simulated gym. Tap Finish after a few shots.', '這是模擬畫面。看幾球後按「結束」。')}</p>` : ''}
+    <button class="pri" id="rGo">${_('Start', '開始')}</button><div class="ctl"><button id="rRe">${_('Check again', '重新檢查')}</button><button id="rFix">${_('Adjust', '手動調整')}</button></div>${L.src === 'camera' && !Duo.on ? Duo.card() : ''}`;
+    $('#rGo').onclick = startRun; if ($('#rDuo')) $('#rDuo').onclick = Duo.pair; if ($('#rEst')) $('#rEst').onclick = askSpot; if ($('#rNo')) $('#rNo').onclick = () => { L.est = L.cam = null; L.tier = 'basic'; ready(); };
     $('#rRe').onclick = () => find(); $('#rFix').onclick = () => { L.step = 'rim'; calUI(); }; draw();
   }
   const align = (px, W, H, rim, wide) => Vision.alignCourt(px, W, H, rim, COURTS[L.s.court], wide);
@@ -201,16 +205,19 @@ const Live = (() => {
   function calNext() {
     if (L.step === 'rim') { if (Math.hypot(L.rim[1][0] - L.rim[0][0], L.rim[1][1] - L.rim[0][1]) < .008) return say(_('The dots are too close together. Put one on each edge of the rim.', '兩個點太近了，請分別放在籃框左右緣。')); if (L.rim[0][0] > L.rim[1][0]) L.rim.reverse(); L.step = 'lane'; say(''); return calUI(); }
     const W = 960, H = W / L.asp, u = p => [p[0] * W, p[1] * H], k = Vision.solveCamera(L.rim.map(u), L.lane.map(u), W, H, COURTS[L.s.court]);
-    L.est = L.cam = null; L.tier = k && k.err < 9 && Math.hypot(k.c[0], k.c[1]) > 8 ? Math.abs(k.c[4]) < .5 ? 'full' : 'wing' : 'spots'; L.calibrated = true; L.lockT = performance.now(); L.sure = true; L.began ? startRun() : ready();
+    L.est = L.cam = L.acam = null; L.tier = k && k.err < 9 && Math.hypot(k.c[0], k.c[1]) > 8 ? Math.abs(k.c[4]) < .5 ? 'full' : 'wing' : 'spots'; L.calibrated = true; L.lockT = performance.now(); L.sure = true; L.began ? startRun() : ready();
   }
   function startRun() {
     const W = L.pw, H = Math.round(W / L.asp), px = p => [p[0] * W, p[1] * H];
     L.pc ||= document.createElement('canvas'); L.pc.width = W; L.pc.height = H; L.px = L.pc.getContext('2d', { willReadFrequently: true });
     L.det = new Vision.Detector(W, H); L.det.net = Store.cfg.net;
     L.tune = null; if (L.tier === 'est') L.det.estimate(L.rim.map(px), L.est, L.cam); else L.lane ? L.det.calibrate(L.rim.map(px), L.lane.map(px), COURTS[L.s.court]) : L.det.setRim(...L.rim.map(px));
+    if (L.lane && !L.det.cam && L.acam) L.det.cam = L.acam; if (L.side && L.net != null) L.det.net = L.net;
     L.det.web = L.web; if (!L.s.shots.length) L.s.view = { cx: +((L.rim[0][0] + L.rim[1][0]) / 2).toFixed(4), cy: +((L.rim[0][1] + L.rim[1][1]) / 2).toFixed(4), r: +(L.det.R / W).toFixed(5), a: +L.asp.toFixed(4) };
     L.step = 'run'; L.began = true; $('#calBox').hidden = $('#readyBox').hidden = true; $('#runBox').hidden = false; $('#bCal').hidden = false; $('#bX').hidden = true; $('#bVoice').hidden = !CANVOICE; scoreUI();
     L.run = true; pause(false); L.ms_ = 0; L.n = 0;
+    if (L.side) { $('#readyBox').hidden = $('#bX').hidden = false; return; }
+    Duo.score(L);
     if (L.src === 'camera' && !(L.rec?.state === 'recording' && L.rec.stream === L.ms)) record(); if (L.src !== 'demo') thumb();
     const l = L; say(_('Recording. Just shoot.', '記錄中，直接投就好。')); clearTimeout(L.ht); L.ht = setTimeout(() => L === l && L.step === 'run' && L.run && say(''), 5000);
   }
@@ -218,7 +225,7 @@ const Live = (() => {
   const fit = (w, hh) => { const a = L.asp || 16 / 9; return w / hh > a ? [(w - hh * a) / 2, 0, hh * a, hh] : [0, (hh - w / a) / 2, w, w / a]; };
   function down(ev) {
     if (L.src === 'manual') { const s = $('#stage .court'); if (s) { L.spot = courtPoint(s, ev); court(); say(zname(zoneOf(COURTS[L.s.court], ...L.spot))); } return; }
-    if (L.step === 'find' || L.step === 'tap') return tapHoop(ev);
+    if (L.step === 'find' || L.step === 'tap' || L.step === 'form') return tapHoop(ev); if (L.step === 'pair' || L.step === 'join') return;
     if (L.step === 'run') return; const p = toImg(ev), a = L.step === 'rim' ? L.rim : L.lane; let b = -1, d = .12;
     a.forEach((q, i) => { const e = Math.hypot(q[0] - p[0], (q[1] - p[1]) / L.asp); if (e < d) { d = e; b = i; } });
     if (b >= 0) { L.drag = b; L.off = [a[b][0] - p[0], a[b][1] - p[1]]; $('#stage').setPointerCapture(ev.pointerId); move(ev); }
@@ -235,7 +242,7 @@ const Live = (() => {
   // ---- 逐格處理 ----
   function loop() {
     if (!L) return; const l = L, v = L.el, next = () => { if (L !== l) return; v.requestVideoFrameCallback ? v.requestVideoFrameCallback(on) : requestAnimationFrame(t => { if (L !== l) return; v.currentTime !== L.ct ? (L.ct = v.currentTime, on(t, { mediaTime: v.currentTime })) : next(); }); };
-    const on = (now, m) => { if (L !== l) return; if (L.el === v) frame(L.src === 'file' ? m.mediaTime : now / 1000); next(); };
+    const on = (now, m) => { if (L !== l) return; if (L.el === v) { Duo.tick(L, now / 1000); if (L !== l) return; frame(L.src === 'file' ? m.mediaTime : now / 1000); } next(); };
     if (L.src !== 'demo') return next();
     const g = L.gym; let prev = 0, acc = 0;
     const run = t => { if (!L || L.gym !== g) return; requestAnimationFrame(run); if (!L.run) { prev = t; return; } acc += Math.min(.1, (t - (prev || t)) / 1000); prev = t; if (acc > 1 / 30) { acc = Math.min(acc - 1 / 30, .05); g.step(1 / 30); frame(g.t); } };
@@ -284,7 +291,7 @@ const Live = (() => {
     const st = Math.max(1, Math.round(use.length / 22)), out = [], S = use.at(-1)?.s;
     try {
       for (let i = 0; i < use.length; i += st) { const p = await Pose.points(use[i].cv); out.push({ t: use[i].t, p: p.map(q => [use[i].x + q[0] * use[i].s, use[i].y + q[1] * use[i].s, q[2]]) }); }
-      const who = Store.cfg.players.find(p => p.id === live.s.player), m = Pose.measure(out, e.t0, who?.hand !== 'l', S);
+      const who = Store.cfg.players.find(p => p.id === live.s.player), m = Duo.form(shot, Pose.measure(out, e.t0, who?.hand !== 'l', S));
       const ppm = live.det.cam && e.pos && !e.guess && Vision.view(live.det.cam, live.det.w, live.det.h, e.pos[0], e.pos[1], 0)[2]; if (ppm && m.jumpPx != null && m.jumpPx / ppm < .8) shot.j = Math.round(m.jumpPx / ppm * 100);
       if (m.release) shot.r = +m.release.toFixed(2); if (m.knee) shot.k = Math.round(m.knee); if (m.elbow) shot.e = Math.round(m.elbow);
       if (live.src !== 'demo' && Store.all[live.s.id]) Store.save(live.s);
@@ -301,13 +308,14 @@ const Live = (() => {
 
   // ---- 記一球 ----
   function auto(e, t) {
+    if (L.side) { L.trail = e.path; L.trailM = e.made ? 1 : 0; L.trailT = performance.now(); return Duo.sideShot(L, e); }
     const R = L.det.R, cx = L.det.cx, cy = L.det.cy, st = Math.max(1, Math.ceil(e.path.length / 45)), l = [];
     e.path.forEach((p, i) => { if (i % st === 0 || i === e.path.length - 1) l.push(Math.round((p.t - e.t0) * 100), Math.round((p.x - cx) / R * 100), Math.round((p.y - cy) / R * 100)); });
     const s = { t: +(L.src === 'file' ? e.t0 : L.recT != null ? e.t0 - L.recT : e.t0).toFixed(2), m: e.made ? 1 : 0, c: +e.conf.toFixed(2), l };
     const v = L.s.view, o = off(), d = [cx / L.det.w + o[0] - v.cx, cy / L.det.h + o[1] - v.cy]; if (Math.hypot(...d) > .002) s.o = d.map(n => +n.toFixed(4));
     if (e.pos) { s.x = +e.pos[0].toFixed(2); s.y = +e.pos[1].toFixed(2); if (e.guess) s.g = 1; }
     if (e.arc && /full|wing/.test(L.tier)) { s.a = Math.round(e.arc); s.p = +e.peak.toFixed(2); } if (e.jump != null) s.j = Math.round(e.jump * 100); if (e.drift != null) s.d = Math.round(e.drift * 100); if (e.move != null) s.v = e.move ? 1 : 0;
-    L.trail = e.path; L.trailM = s.m; L.trailT = performance.now(); add(s); pose(e, s);
+    L.trail = e.path; L.trailM = s.m; L.trailT = performance.now(); add(s); pose(e, s); Duo.shot(L, e, s);
     if (L.tier === 'est' && !L.cam) { (L.spots ||= new Map()).set(e.t0, s); if ([4, 8, 14, 24, 40].includes(L.det.seen.length)) L.tune = L.det.tune(); }
   }
   function manual(m) {
@@ -319,6 +327,7 @@ const Live = (() => {
   function undo() { L.undo.pop()?.(); keep(); }
   function keep() { L.s.secs = Math.round(L.secs); if (L.src !== 'demo' && L.s.shots.length) Store.save(L.s); else if (L.src !== 'demo' && Store.all[L.s.id]) Store.remove(L.s.id); scoreUI(); }
   function scoreUI() {
+    Duo.score(L);
     const a = L.s.shots, m = a.reduce((x, s) => x + s.m, 0); $('#sN').textContent = `${m}/${a.length}`; $('#sP').textContent = pct(m, a.length); $('#bUndo').disabled = !L.undo.length; $('#bPick').hidden = L.src !== 'file' || a.length > 0; lastUI(); if (L.src === 'manual') court();
   }
   function lastUI() {
@@ -344,7 +353,7 @@ const Live = (() => {
       pts.forEach((p, i) => { const q = P(p); c.beginPath(); c.arc(...q, 11, 0, 7); c.fillStyle = '#ff6b3055'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#fff'; c.stroke(); c.beginPath(); c.arc(...q, 2, 0, 7); c.fillStyle = '#fff'; c.fill(); const n = L.step === 'rim' ? _('Left|Right', '左緣|右緣').split('|')[i] : LANE()[i], y = q[1] + (L.step === 'lane' && i > 1 ? 30 : -18), x = q[0] + (L.step === 'rim' ? (i ? 22 : -22) : 0); c.lineWidth = 4; c.strokeStyle = '#000b'; c.strokeText(n, x, y); c.fillText(n, x, y); });
       return;
     }
-    if (L.step === 'find' || L.step === 'tap' || L.step === 'run' && !L.det) return; const W = L.pw, H = W / L.asp, o = L.step === 'run' ? off() : [0, 0], M_ = p => P([p[0] + o[0], p[1] + o[1]]), q = p => M_([p.x / W, p.y / H]);
+    if (/find|tap|pair|join|form/.test(L.step) || L.step === 'run' && !L.det) return; const W = L.pw, H = W / L.asp, o = L.step === 'run' ? off() : [0, 0], M_ = p => P([p[0] + o[0], p[1] + o[1]]), q = p => M_([p.x / W, p.y / H]);
     const age = L.step === 'ready' ? 0 : (performance.now() - (L.lockT || 0)) / 1000;
     if (age < 5 && L.lane) { // 剛對準時閃一下球場線，讓人確認有沒有貼合
       const k = COURTS[L.s.court], M = Vision.homography([[-k.lane, -k.base], [k.lane, -k.base], [k.lane, k.ft], [-k.lane, k.ft]], L.lane), am = Math.asin(k.side / k.r), z = [[-k.side, -k.base]];
@@ -397,8 +406,9 @@ const Live = (() => {
     close(); location.hash = l.src === 'demo' ? 'demo' : s.id; self.route?.();
   }
   function close() {
-    if (!L) return; clearInterval(L.tick); clearTimeout(L.ft); clearTimeout(L.ht); L.ms?.getTracks().forEach(t => t.stop()); const r = L.sr; L.sr = null; r?.stop(); L.wake?.release?.(); L.audio?.close?.(); if (L.url) URL.revokeObjectURL(L.url);
+    if (!L) return; if (L.src === 'camera') Duo.end(L); clearInterval(L.tick); clearTimeout(L.ft); clearTimeout(L.ht); L.ms?.getTracks().forEach(t => t.stop()); const r = L.sr; L.sr = null; r?.stop(); L.wake?.release?.(); L.audio?.close?.(); if (L.url) URL.revokeObjectURL(L.url);
     L = null; $('#live').hidden = true; $('#live').innerHTML = ''; document.body.style.overflow = '';
   }
-  return { camera: () => camera(), file, demo, manual: manualMode, get on() { return !!L; }, get state() { return L; }, demoSession: null };
+  return { camera: () => camera(), file, demo, manual: manualMode, get on() { return !!L; }, get state() { return L; }, demoSession: null,
+    find, ready, panel, keep, add, beep, say, stop: () => { if (L) { clearTimeout(L.ft); L.run = false; L.step = 'join'; } } };
 })();
