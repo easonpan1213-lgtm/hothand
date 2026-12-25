@@ -157,23 +157,26 @@ const Vision = (() => {
       const first = this.frames === 0, warm = this.frames < 12, rate = warm ? 0.25 : 0.04;
       const absorb = Math.max(60, Math.round(8 / Math.max(dt, 0.01)));
       let count = 0;
-      const { dx: mx, dy: my } = this.lock, side = Math.abs(mx) || Math.abs(my);
-      for (let i = 0, j = (my * w + mx) * 4; i < n; i++, j += 4) {
-        if (side) { const x = i % w + mx, v = (i / w | 0) + my; if (x < 0 || v < 0 || x >= w || v >= h) { mask[i] = 0; prev[i] = by[i]; continue; } } // 移出畫面的邊緣
-        const r = px[j], g = px[j + 1], b = px[j + 2], y = (r * 77 + g * 150 + b * 29) >> 8;
-        const cr = r - y, cb = b - y;
-        if (first) { by[i] = y; br[i] = cr; bb[i] = cb; prev[i] = y; mask[i] = 0; still[i] = 0; continue; }
-        const dy = y - by[i], e1 = cr - br[i], e2 = cb - bb[i], dc = (e1 < 0 ? -e1 : e1) + (e2 < 0 ? -e2 : e2);
-        let fg = dc > 26 || dy > 24 || dy < -24;
-        if (fg && dy < 0 && dc < 14 && y > by[i] * 0.55) fg = false; // 影子
-        const d = y - prev[i]; prev[i] = y;
-        if (fg) {
-          count++; mask[i] = 1;
-          if (d < 7 && d > -7) { if (++still[i] > absorb) { by[i] = y; br[i] = cr; bb[i] = cb; still[i] = 0; } }
-          else still[i] = 0;
-        } else {
-          mask[i] = 0; still[i] = 0;
-          by[i] += dy * rate; br[i] += e1 * rate; bb[i] += e2 * rate;
+      const { dx: mx, dy: my } = this.lock, xa = Math.max(0, -mx), xb = Math.min(w, w - mx);
+      for (let v = 0; v < h; v++) {
+        const o = v * w, on = v + my >= 0 && v + my < h, a = on ? xa : w, z = on ? xb : w;
+        for (let x = 0; x < w; x++) if (x < a || x >= z) { mask[o + x] = 0; prev[o + x] = by[o + x]; } else x = z - 1; // 移出畫面的邊緣
+        for (let i = o + a, e = o + z, j = ((v + my) * w + a + mx) * 4; i < e; i++, j += 4) {
+          const r = px[j], g = px[j + 1], b = px[j + 2], y = (r * 77 + g * 150 + b * 29) >> 8;
+          const cr = r - y, cb = b - y;
+          if (first) { by[i] = y; br[i] = cr; bb[i] = cb; prev[i] = y; mask[i] = 0; still[i] = 0; continue; }
+          const dy = y - by[i], e1 = cr - br[i], e2 = cb - bb[i], dc = (e1 < 0 ? -e1 : e1) + (e2 < 0 ? -e2 : e2);
+          let fg = dc > 26 || dy > 24 || dy < -24;
+          if (fg && dy < 0 && dc < 14 && y > by[i] * 0.55) fg = false; // 影子
+          const d = y - prev[i]; prev[i] = y;
+          if (fg) {
+            count++; mask[i] = 1;
+            if (d < 7 && d > -7) { if (++still[i] > absorb) { by[i] = y; br[i] = cr; bb[i] = cb; still[i] = 0; } }
+            else still[i] = 0;
+          } else {
+            mask[i] = 0; still[i] = 0;
+            by[i] += dy * rate; br[i] += e1 * rate; bb[i] += e2 * rate;
+          }
         }
       }
       this.frames++;
@@ -390,6 +393,21 @@ const Vision = (() => {
         i--;
       }
       return all.slice(i);
+    }
+
+    // 正在飛向籃框的球（畫面用）：出手後幾格就能認出來，不用等到球快進籃框
+    flight(t) {
+      const { R, D, cx, cy } = this; let best = null;
+      for (const k of this.tracks) {
+        const p = k.pts, n = p.length, a = p[n - 1]; if (n < 4 || t - a.t > .1) continue;
+        if (!k.fly && k.vy < 0) {
+          const g = this.g * a.d / D, up = k.vy * k.vy / 2 / g, land = Math.sqrt(2 * Math.max(0, up + cy - a.y) / g) - k.vy / g, b = p[Math.max(0, n - 6)];
+          k.fly = a.y - up < cy - .2 * R && b.y - a.y > .9 * a.d && a.d < 2.2 * D && a.d > .55 * D && Math.abs(a.x + k.vx * land - cx) < 3 * R + .2 * Math.abs(a.x - cx);
+        }
+        if ((k.fly || k.before) && (!best || n > best.pts.length)) best = k;
+      }
+      best ||= this.gone.findLast?.(k => k.fly); // 飛出畫面上緣時先留著，等它回來
+      return best && this.trim(best.before ? best.before.concat(best.pts) : best.pts);
     }
 
     // 這條軌跡是不是正往籃框落下的投籃

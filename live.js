@@ -252,12 +252,17 @@ const Live = (() => {
     if (!L.run || L.step !== 'run') return draw();
     const [w, hh] = size(); if (Math.abs(w / hh - L.asp) > .05) { L.trail = []; return begin(L.el); }
     if (L.src === 'file') pace(t); const a = performance.now(), W = L.pw, H = L.pc.height;
-    L.px.drawImage(L.el, 0, 0, W, H); const e = L.det.process(L.px.getImageData(0, 0, W, H).data, t);
+    snap(); L.px.drawImage(L.el, 0, 0, W, H); const e = L.det.process(L.px.getImageData(0, 0, W, H).data, t);
     crop(t, w); const cost = performance.now() - a; L.ms_ += (cost - L.ms_) * .05; L.n++;
     if (L.n > 90 && L.ms_ > 26 && L.pw > 640 && L.src !== 'demo') { L.pw = 640; drift(); startRun(); return; } // 手機跑不動就降解析度
     if (L.det.moved && L.n > 30) { L.trail = []; return find(_('The camera moved. Re-aligning…', '鏡頭動到了，重新對準中…')); }
-    if (e?.type === 'start') L.trail = e.path; if (e?.type === 'shot') auto(e, t); if (L.tune) tuneSome(4);
+    if (e?.type === 'shot') auto(e, t); if (L.tune) tuneSome(4);
     L.balls = L.det.balls; draw();
+  }
+  // 軌跡要和畫面同一格：把正在分析的這格一起畫上去，球和線才不會錯開。裝置太慢時改看原本的影片，畫面比較順
+  function snap() {
+    L.sync = L.src !== 'demo' && L.ms_ < (L.sync ? 34 : 26); if (!L.sync) return; const o = $('#ov'), f = L.still ||= document.createElement('canvas'), [w, hh] = size(), k = Math.min(1, Math.max(o.width / w, o.height / hh, .3)), W = Math.round(w * k), H = Math.round(hh * k);
+    if (f.width !== W || f.height !== H) { f.width = W; f.height = H; } f.getContext('2d', { alpha: false }).drawImage(L.el, 0, 0, W, H);
   }
   // 匯入的影片要每一格都看到：裝置跟不上就放慢播放，跟得上再恢復原速
   function pace(t) {
@@ -304,7 +309,7 @@ const Live = (() => {
   // ---- 記一球 ----
   function auto(e, t) {
     if (L.side) { L.trail = e.path; L.trailM = e.made ? 1 : 0; L.trailT = performance.now(); return Duo.sideShot(L, e); }
-    const R = L.det.R, cx = L.det.cx, cy = L.det.cy, st = Math.max(1, Math.ceil(e.path.length / 26)), l = [];
+    const R = L.det.R, cx = L.det.cx, cy = L.det.cy, st = Math.max(1, Math.ceil(e.path.length / 45)), l = [];
     e.path.forEach((p, i) => { if (i % st === 0 || i === e.path.length - 1) l.push(Math.round((p.t - e.t0) * 100), Math.round((p.x - cx) / R * 100), Math.round((p.y - cy) / R * 100)); });
     const s = { t: +(L.src === 'file' ? e.t0 : L.recT != null ? e.t0 - L.recT : e.t0).toFixed(2), m: e.made ? 1 : 0, c: +e.conf.toFixed(2), l };
     const v = L.s.view, o = off(), d = [cx / L.det.w + o[0] - v.cx, cy / L.det.h + o[1] - v.cy]; if (Math.hypot(...d) > .002) s.o = d.map(n => +n.toFixed(4));
@@ -335,7 +340,7 @@ const Live = (() => {
   function draw() {
     const cv = $('#ov'); if (!cv || !L) return; const dpr = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth, hh = cv.clientHeight;
     if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(hh * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hh * dpr); }
-    const c = cv.getContext('2d'), [bx, by, bw, bh] = fit(w, hh); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, hh); if (!L.asp) return;
+    const c = cv.getContext('2d'), [bx, by, bw, bh] = fit(w, hh); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, w, hh); if (!L.asp) return; if (L.sync && L.run && L.step === 'run' && L.still) c.drawImage(L.still, bx, by, bw, bh);
     const P = p => [bx + p[0] * bw, by + p[1] * bh]; c.lineCap = c.lineJoin = 'round';
     if ((L.step === 'rim' || L.step === 'lane') && L.rim) {
       const pts = L.step === 'rim' ? L.rim : L.lane;
@@ -357,9 +362,8 @@ const Live = (() => {
     }
     if (L.rim) { c.strokeStyle = '#ff6b30'; c.lineWidth = 3; c.beginPath(); c.moveTo(...M_(L.rim[0])); c.lineTo(...M_(L.rim[1])); c.stroke(); }
     if (L.step === 'ready' && !L.sure) { const a = P(L.rim[0]), b = P(L.rim[1]); c.strokeStyle = '#fff'; c.beginPath(); c.arc((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.max(26, (b[0] - a[0]) * 1.3), 0, 7); c.stroke(); }
-    if (L.step !== 'run') return; const sh = L.det.shot, path = sh ? sh.path : L.trail, old = L.trailT && !sh ? (performance.now() - L.trailT) / 1000 : 0;
-    if (path.length > 1 && old < 4) { c.globalAlpha = Math.min(1, 4 - old); c.strokeStyle = sh ? '#fff' : L.trailM ? '#ff6b30' : '#aeb8c6'; c.lineWidth = 4; c.beginPath(); path.forEach((p, i) => i ? c.lineTo(...q(p)) : c.moveTo(...q(p))); c.stroke(); c.globalAlpha = 1; }
-    if (!sh) for (const k of L.det.tracks) if (k.pts.length > 5) { c.strokeStyle = '#ffffff88'; c.lineWidth = 2.5; c.beginPath(); k.pts.slice(-25).forEach((p, i) => i ? c.lineTo(...q(p)) : c.moveTo(...q(p))); c.stroke(); }
+    if (L.step !== 'run') return; const now = L.run && (L.det.shot?.path || L.det.flight(L.det.lastT)), old = now ? 0 : (performance.now() - (L.trailT || 0)) / 1000, path = now || (old < 4 ? L.trail : []);
+    c.globalAlpha = Math.min(1, 4 - old); drawTrail(c, path.map(q), 5); c.globalAlpha = 1;
   }
 
   // ---- 錄影（只存在這台裝置） ----
