@@ -2,18 +2,20 @@ const h = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) +
 const COURTS = {
   fiba: { name: ['FIBA (6.75 m arc)', 'FIBA（三分線 6.75 公尺）'], lane: 2.45, base: 1.575, ft: 4.225, side: 6.6, r: 6.75, half: 7.5 },
   nba: { name: ['NBA (7.24 m arc)', 'NBA（三分線 7.24 公尺）'], lane: 2.44, base: 1.575, ft: 4.215, side: 6.706, r: 7.24, half: 7.62 },
+  old: { name: ['Older FIBA (trapezoid paint, 6.25 m arc)', '舊式 FIBA（梯形禁區，三分線 6.25 公尺）'], lane: 1.8, foot: 3, base: 1.575, ft: 4.225, side: 6.25, r: 6.25, half: 7.5 },
+  hs: { name: ['US high school (6.02 m arc)', '美國高中（三分線 6.02 公尺）'], lane: 1.83, base: 1.6, ft: 4.19, side: 6.02, r: 6.02, half: 7.62 },
 };
 const RA = 2.44;
 const cornerY = c => Math.sqrt(c.r * c.r - c.side * c.side);
 const isThree = (c, x, y) => y < cornerY(c) ? Math.abs(x) > c.side : Math.hypot(x, y) > c.r;
-const inPaint = (c, x, y) => Math.abs(x) <= c.lane && y <= c.ft;
+const inPaint = (c, x, y) => { const f = c.foot || c.lane; return y <= c.ft && Math.abs(x) <= f + (c.lane - f) * Math.max(0, y + c.base) / (c.ft + c.base); };
 // 十個熱區，和參考圖相同的分法
 const ZONES = { rim: ['At the rim', '籃下'], lm: ['Left mid-range', '左側中距離'], rm: ['Right mid-range', '右側中距離'], le: ['Left elbow', '左肘區'], re: ['Right elbow', '右肘區'], lc: ['Left corner 3', '左底角三分'], rc: ['Right corner 3', '右底角三分'], lw: ['Left wing 3', '左翼三分'], rw: ['Right wing 3', '右翼三分'], top: ['Top 3', '弧頂三分'] };
 const zname = z => _(...ZONES[z]);
 function zoneOf(c, x, y) {
   const s = x < 0 ? 'l' : 'r', a = Math.atan2(Math.abs(x), y) * 180 / Math.PI;
   if (isThree(c, x, y)) return y < cornerY(c) ? s + 'c' : a < 30 ? 'top' : s + 'w';
-  if (Math.hypot(x, y) < RA || (y < 0 && Math.abs(x) < c.lane)) return 'rim';
+  if (Math.hypot(x, y) < RA || (y < 0 && Math.abs(x) < RA)) return 'rim';
   return s + (a > 45 ? 'm' : 'e');
 }
 const HOT = { rim: [.55, .4], mid: [.45, .36], three: [.4, .32] };
@@ -28,13 +30,13 @@ function courtSVG(shots, { mode = 'zone', court = 'fiba', mark, label = _('Shot 
   for (const s of shots) if (s.x != null) { const z = st[zoneOf(c, s.x, s.y)]; z[1]++; z[0] += s.m; }
   const cls = z => mode === 'zone' ? 'z ' + heat(z, ...st[z]) : 'z flat', poly = (z, p) => `<polygon class="${cls(z)}" points="${P(p)}"/>`;
   const e = Y + 1, t30 = Math.tan(Math.PI / 6) * e, arc = `A${c.r * k} ${c.r * k} 0 0 0`;
-  const three = `M${X(-c.side)} ${V(-B)}V${V(yc)}${arc} ${X(c.side)} ${V(yc)}V${V(-B)}`, b1 = Math.sqrt(RA * RA - c.lane * c.lane || 0) || 0;
-  const rim = `M${X(-RA)} ${V(-B)}V${V(b1)}A${RA * k} ${RA * k} 0 0 0 ${X(RA)} ${V(b1)}V${V(-B)}Z`;
+  const three = `M${X(-c.side)} ${V(-B)}V${V(yc)}${arc} ${X(c.side)} ${V(yc)}V${V(-B)}`;
+  const rim = `M${X(-RA)} ${V(-B)}V${V(0)}A${RA * k} ${RA * k} 0 0 0 ${X(RA)} ${V(0)}V${V(-B)}Z`;
   let o = `<svg class="court ${mode}" viewBox="0 0 ${2 * W * k} ${(Y + B) * k}" role="img" aria-label="${h(label)}"><defs><clipPath id="${id}"><path d="${three}Z"/></clipPath></defs>`;
   for (const s of [-1, 1]) { const q = s < 0 ? 'l' : 'r'; o += poly(q + 'w', [[s * W, yc], [0, yc], [0, 0], [s * t30, e], [s * W, e]]) + poly(q + 'c', [[s * W, -B], [s * c.side, -B], [s * c.side, yc], [s * W, yc]]); }
   o += poly('top', [[0, 0], [-t30, e], [t30, e]]) + `<g clip-path="url(#${id})">`;
   for (const s of [-1, 1]) { const q = s < 0 ? 'l' : 'r'; o += poly(q + 'm', [[0, -B], [s * W, -B], [s * W, W], [0, 0]]) + poly(q + 'e', [[0, 0], [s * W, W], [0, 2 * W]]); }
-  o += `</g><path class="${cls('rim')}" d="${rim}"/><g class="ln"><rect x="${X(-c.lane)}" y="${V(-B)}" width="${2 * c.lane * k}" height="${(c.ft + B) * k}"/><circle cx="${X(0)}" cy="${V(c.ft)}" r="${1.8 * k}"/><path d="M${X(-1.25)} ${V(0)}A${1.25 * k} ${1.25 * k} 0 0 0 ${X(1.25)} ${V(0)}"/><path class="tp" d="${three}"/><path d="M${X(-c.half)} 0V${V(Y)}M${X(c.half)} 0V${V(Y)}"/></g><path class="bd" d="M${X(-.9)} ${V(-.38)}H${X(.9)}"/><circle class="rm" cx="${X(0)}" cy="${V(0)}" r="9"/>`;
+  o += `</g><path class="${cls('rim')}" d="${rim}"/><g class="ln"><polygon points="${P(Vision.paint(c))}"/><circle cx="${X(0)}" cy="${V(c.ft)}" r="${1.8 * k}"/><path d="M${X(-1.25)} ${V(0)}A${1.25 * k} ${1.25 * k} 0 0 0 ${X(1.25)} ${V(0)}"/><path class="tp" d="${three}"/><path d="M${X(-c.half)} 0V${V(Y)}M${X(c.half)} 0V${V(Y)}"/></g><path class="bd" d="M${X(-.9)} ${V(-.38)}H${X(.9)}"/><circle class="rm" cx="${X(0)}" cy="${V(0)}" r="9"/>`;
   if (mode === 'zone') {
     const m = (c.side + W) / 2 + .02, at = { rim: [0, 1.15], lm: [-4.6, .9], rm: [4.6, .9], le: [-2, 4.55], re: [2, 4.55], lc: [-m, -.2], rc: [m, -.2], lw: [-6.45, 5.2], rw: [6.45, 5.2], top: [0, 8.1] };
     for (const z in at) if (st[z][1]) { const s = z[1] === 'c' ? 17 : 23, [x, y] = at[z]; o += `<g class="zt"><title>${zname(z)}</title><text x="${X(x)}" y="${V(y)}" style="font-size:${s}px">${pct(...st[z])}</text><text x="${X(x)}" y="${V(y) + s * .98}" style="font-size:${s * .86}px">${st[z][0]}/${st[z][1]}</text></g>`; }
