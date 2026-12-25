@@ -698,6 +698,8 @@ const Vision = (() => {
           const gap = Math.hypot(g.rel[0] - near[0], g.rel[1] - near[1]), way = p => Math.atan2(p[0] - this.cam[0], this.cam[1] - p[1]), side = Math.abs(way(g.rel) - way(near)) * Math.hypot(near[0] - this.cam[0], near[1] - this.cam[1]), worse = f ? f.err ** 2 - g.err ** 2 : 1e9, e2 = Math.max(3, g.err ** 2);
           if (gap > 1.2 && (worse > .6 * e2 || worse > .25 * e2 && (side > .6 || gap > 4.5))) { if (gap > 2.5) o.box = null; f = g; near = null; }
         }
+        // 第一眼看到球時，球已經在這個人頭上 3 公尺以上，表示沒看到出手：球飛的樣子也要指向這個人，不然可能只是球從隊友頭上飛過
+        if (near && s.path[0].y < view(this.cam, this.w, this.h, near[0], near[1], 3)[1] && !(f && Math.hypot(f.rel[0] - near[0], f.rel[1] - near[1]) < 2.5)) { near = o.box = null; f = g; }
         if (f && f.err < 6) {
           if (f.arc > 20 && f.arc < 75) { o.arc = f.arc; o.peak = f.peak; } // 只看到飛行的後半段時，站位推不準，寧可不標
           if (!near && f.gap < .6 && Math.abs(f.rel[0]) < 8.5 && f.rel[1] > -1.4 && f.rel[1] < 11) { o.pos = f.rel; o.guess = true; }
