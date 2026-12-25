@@ -101,7 +101,7 @@ const Live = (() => {
 
   // ---- 自動對準：找籃框，再讓球場線貼合地上的白線 ----
   function find(t) {
-    L.step = 'find'; L.run = false; L.tries = 0; L.seen = []; L.rim = L.lane = null; L.det = null; $('#calBox').hidden = true; if (!L.side) $('#readyBox').hidden = true; $('#runBox').hidden = !L.began; $('#bCal').hidden = true;
+    L.step = 'find'; L.run = false; L.tries = 0; L.seen = []; L.spotted = null; L.rim = L.lane = null; L.det = null; $('#calBox').hidden = true; if (!L.side) $('#readyBox').hidden = true; $('#runBox').hidden = !L.began; $('#bCal').hidden = true;
     if (L.src === 'file' && L.began) $('#vid').pause();
     say(t || _('Looking for the hoop…', '正在找籃框…')); clearTimeout(L.ft); L.ft = setTimeout(seek, L.src === 'camera' ? 700 : 60);
   }
@@ -109,10 +109,11 @@ const Live = (() => {
     const W = 960, H = Math.round(960 / L.asp), c = L.fc ||= document.createElement('canvas'); c.width = W; c.height = H;
     const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(L.el, 0, 0, W, H); return [x.getImageData(0, 0, W, H).data, W, H];
   }
-  // 依對準結果判斷這個位置測得到什麼。角度太側或太近時，只相信命中判斷
+  // 依對準結果判斷這個位置測得到什麼。禁區幾乎沒入鏡或太近時，只相信命中判斷
   function tierOf(a, W, H) {
     if (!a?.good) return 'basic'; const c = a.cam, vis = a.lane.filter(p => p[0] > 0 && p[0] < W && p[1] > 0 && p[1] < H).length, yaw = Math.abs(c[4]);
-    if (Math.hypot(c[0], c[1]) < 9 || vis < 3) return 'basic'; return yaw < .5 ? 'full' : yaw < 1.1 ? 'wing' : 'spots';
+    const far = Math.hypot(c[0], c[1]);
+    if (far < 6 || vis < 2) return 'basic'; return yaw < .5 && far > 9 && vis > 2 ? 'full' : yaw < 1.1 ? 'wing' : 'spots';
   }
   // 匯入的影片要從頭開始看，但對準時用的是後面的畫面：手持只差一點就平移，轉動或剪接過就重找，開頭還沒拍到籃框就跳到看得到的地方
   async function rewind(f, a, W, H) {
@@ -121,13 +122,14 @@ const Live = (() => {
     for (let t = 0; t < end && t < 20; t += .4, n++) {
       await go(t); if (L?.step !== 'find') return null; const [px] = grab(), g = Vision.findHoop(px, W, H, c); if (g) weak++;
       if (g?.hoop) { const d = [(g.rim[0][0] + g.rim[1][0]) / 2 - c[0], (g.rim[0][1] + g.rim[1][1]) / 2 - c[1]]; if (Math.hypot(...d) > 2.5) for (const p of new Set([...f.rim, ...(a?.rim || []), ...(a?.lane || [])])) { p[0] += d[0]; p[1] += d[1]; } return [f, a]; }
-      const q = Vision.findHoop(px, W, H); if (q?.sure && q.hoop) { let b = align(px, W, H, q.rim); if (!b?.good) b = align(px, W, H, q.rim, true); return [q, b]; } if (f.tap) break;
+      const q = Vision.findHoop(px, W, H); if (q?.sure && q.hoop) return [q, align(px, W, H, q.rim)]; if (f.tap) break;
     }
     await go(f.tap || weak > n / 2 ? 0 : end); return [f, a];
   }
   async function lock(f, a, W, H) {
     const l = L; if (L.began && !f.tap && L.seen.length > 1 && !a?.good) { const wide = q => q.rim[1][0] - q.rim[0][0], k = Math.max(...L.seen.slice(-3).map(wide)) / wide(f); if (k > 1 && k < 1.5) { const m = (f.rim[0][0] + f.rim[1][0]) / 2; f = { ...f, rim: f.rim.map(p => [m + (p[0] - m) * k, p[1]]) }; } } // 影格模糊時籃框會量得偏窄
     if (L.src === 'file' && !L.began) { L.step = 'find'; clearTimeout(L.ft); const r = await rewind(f, a, W, H); if (L !== l || !r || L.step !== 'find') return; [, a] = r; f = { ...r[0], tap: f.tap }; }
+    if (a?.good && !L.s.shots.length) L.s.court = a.court;
     const n = p => [p[0] / W, p[1] / H]; L.tier = tierOf(a, W, H); L.rim = (L.tier === 'basic' ? f.rim : a.rim).map(n); L.lane = L.tier === 'basic' ? null : a.lane.map(n); L.calibrated = true; L.lockT = performance.now(); L.step = 'ready'; L.acam = a?.good ? a.cam : null; L.web = !!f.web; if (a?.good || f.tap || f.hoop && f.rim[1][0] - f.rim[0][0] > W * .017) L.sure = true;
     if (L.tier === 'basic' && L.est) guess(L.est);
     if (L.src === 'file' && !L.began) {
@@ -136,7 +138,7 @@ const Live = (() => {
   }
   // 測不到站位時，使用者可以選擇推估：先告訴我們鏡頭大概在哪裡
   function guess(spot) {
-    const [px, W, H] = grab(), a = Vision.alignCourt(px, W, H, L.rim.map(p => [p[0] * W, p[1] * H]), COURTS[L.s.court], false, spot);
+    const [px, W, H] = grab(), a = align(px, W, H, L.rim.map(p => [p[0] * W, p[1] * H]), spot);
     L.est = spot; L.tier = 'est'; L.lane = null; L.cam = a?.good ? a.cam : null; if (L.cam) L.rim = a.rim.map(p => [p[0] / W, p[1] / H]);
   }
   function askSpot() {
@@ -175,7 +177,16 @@ const Live = (() => {
     $('#rGo').onclick = startRun; if ($('#rDuo')) $('#rDuo').onclick = Duo.pair; if ($('#rEst')) $('#rEst').onclick = askSpot; if ($('#rNo')) $('#rNo').onclick = () => { L.est = L.cam = null; L.tier = 'basic'; ready(); };
     $('#rRe').onclick = () => find(); $('#rFix').onclick = () => { L.step = 'rim'; calUI(); }; draw();
   }
-  const align = (px, W, H, rim, wide) => Vision.alignCourt(px, W, H, rim, COURTS[L.s.court], wide);
+  // 先用設定的球場尺寸對準地上的線；對不上再試別種，換之前先確認原本的尺寸真的比較不像。開始記錄後就不再換
+  function align(px, W, H, rim, near) {
+    const own = L.s.court, go = (k, at) => { const a = Vision.alignCourt(px, W, H, rim, COURTS[k], at); return a && { ...a, court: k }; }, a = go(own, near);
+    if (a?.good || near || L.began) return a;
+    for (const k of L.src === 'file' ? ['fiba', 'nba', 'hs'] : ['fiba', 'nba']) {
+      const b = k !== own && go(k); if (!b?.good || b.rate < Math.max(.6, (a?.rate || 0) + .05)) continue;
+      const c = go(own, b.cam); return c && (c.good || c.hit > b.hit - .06) ? { ...c, good: true } : b;
+    }
+    return a;
+  }
   async function seek() {
     if (!L || L.step !== 'find') return; const l = L, again = ms => { l.ft = setTimeout(seek, ms); }; L.tries++;
     if (L.src === 'demo') L.gym.step(.2); // 示範的人先走動一下
@@ -184,7 +195,8 @@ const Live = (() => {
     if (f?.sure) {
       const p = L.seen.at(-1); if (p && Math.hypot(p.rim[0][0] - f.rim[0][0], p.rim[0][1] - f.rim[0][1]) > 14 && !(L.src === 'file' && f.web)) L.seen = []; L.seen.push(f); const n = L.seen.length;
       if (n > 1 || L.src === 'file') {
-        let a = align(px, W, H, f.rim); if (!a?.good && n % 3 === 0) a = align(px, W, H, f.rim, true);
+        let a = align(px, W, H, f.rim);
+        if (a?.good && L.src === 'camera') { const p = L.spotted; L.spotted = a.cam; if (!p || Math.hypot(p[0] - a.cam[0], p[1] - a.cam[1]) > .8) a = null; } // 連續兩次算出同一個鏡頭位置才相信
         if (!a?.good && n > 6 && !f.hoop && f.score < 1 && !L.began) return lost(); // 不太像籃框，又沒有球場線可以佐證
         if (a?.good || n > (L.began && L.tier === 'basic' ? 1 : 6)) return lock(f, a, W, H); // 本來就測不到站位的影片，跟丟後找到籃框就馬上接著看
         say(_('Found the hoop. Lining up the court…', '找到籃框了，正在對準地上的線…'));
@@ -199,7 +211,7 @@ const Live = (() => {
   function tapHoop(ev) {
     if (!L.el) return;
     const p = toImg(ev), [px, W, H] = grab(), q = [p[0] * W, p[1] * H], f = Vision.findHoop(px, W, H, q), r = W * .015;
-    clearTimeout(L.ft); const rim = f && f.score > .05 ? f.rim : [[q[0] - r, q[1]], [q[0] + r, q[1]]]; let a = align(px, W, H, rim); if (!a?.good) a = align(px, W, H, rim, true);
+    clearTimeout(L.ft); const rim = f && f.score > .05 ? f.rim : [[q[0] - r, q[1]], [q[0] + r, q[1]]]; const a = align(px, W, H, rim);
     lock({ rim, tap: 1 }, a, W, H);
   }
 

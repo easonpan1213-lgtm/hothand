@@ -763,45 +763,119 @@ const Vision = (() => {
     const yy = ys.length > (m - l) * .4 ? Math.round(ys.sort((p, q) => p - q)[ys.length >> 1]) : y; return [[l, yy], [m, yy]];
   }
 
-  // 固定籃框，搜尋鏡頭的距離、高度、左右偏移，讓投影的球場線壓在畫面的白線上
-  function alignCourt(px, w, h, rim, court, wide, near) {
-    const k = Math.max(2, Math.round(w / 240)), Y = new Uint8Array(w * h), R = new Float32Array(w * h);
-    for (let i = 0, j = 0; i < Y.length; i++, j += 4) Y[i] = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8;
-    for (let y = k; y < h - k; y++) for (let x = k; x < w - k; x++) { const i = y * w + x, v = Y[i]; R[i] = Math.min(40, Math.max(0, Math.min(v - Y[i - k * w], v - Y[i + k * w]), Math.min(v - Y[i - k], v - Y[i + k]))); }
-    const S = new Float32Array(w * h), q = Math.round(w / 160); // 放寬版，給粗搜尋用
-    for (let y = q; y < h - q; y++) for (let x = 0; x < w; x++) { let m = 0; for (let d = -q; d <= q; d++) { const v = R[(y + d) * w + x] * (1 - Math.abs(d) / (q + 2)); if (v > m) m = v; } S[y * w + x] = m; }
-    const L = [], seg = (a, b, n) => { for (let i = 0; i <= n; i++) L.push([a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n]); }, l = court.lane, B = -court.base, F = court.ft;
-    seg([-l, B], [-l, F], 22); seg([l, B], [l, F], 22); seg([-l, F], [l, F], 22); seg([-court.half + .3, B], [court.half - .3, B], 22);
-    const am = Math.asin(court.side / court.r); for (let i = -28; i <= 28; i++) L.push([court.r * Math.sin(am * i / 28), court.r * Math.cos(am * i / 28)]);
-    const rw = Math.hypot(rim[1][0] - rim[0][0], rim[1][1] - rim[0][1]), tx = (rim[0][0] + rim[1][0]) / 2, ty = (rim[0][1] + rim[1][1]) / 2;
-    // 籃框中心固定，寬度只當參考（k 是寬度修正），因為細細的籃框量寬度容易差一兩個像素
-    const pose = (D, z, x, roll, k) => {
-      const f = rw * k * Math.hypot(D, x, 3.05 - z) / RIM / w, c = [x, D, z, .05, Math.atan2(x, D) * -1, roll, f];
-      for (let i = 0; i < 6; i++) { const v = view(c, w, h, 0, 0, 3.05); c[4] += (v[0] - tx) / (f * w); c[3] += (ty - v[1]) / (f * w); }
-      return Math.abs(c[3]) < .6 && Math.abs(c[4]) < 1.5 ? c : null;
-    };
-    const score = (M, D, z, x, roll, k, step = 1) => {
-      const c = z < .4 ? null : pose(D, z, x, roll, k); if (!c) return [-1];
-      let s = 0, n = 0, m = 0; for (let i = 0; i < L.length; i += step) { const v = view(c, w, h, L[i][0], L[i][1], 0), a = Math.round(v[0]), b = Math.round(v[1]); m++; if (a >= 0 && a < w && b >= 0 && b < h) { s += M[b * w + a]; n++; } }
-      if (n < m * (near ? .25 : .5)) return [-1];
-      if (near && Math.hypot(x - near[0], D - near[1]) > 1.8) return [-1];
-      return [s / n * Math.exp(-(wide || near ? 0 : ((D - 12.4) / 5) ** 2) - ((z - 1.5) / 2.5) ** 2 - ((c[6] - .8) / .8) ** 2 - (Math.log(k) / .55) ** 2 - (roll / .08) ** 2), c, s / n];
-    };
-    const top = [];
-    for (let D = near ? near[1] - 1.2 : wide ? 3 : 9.5; D <= (near ? near[1] + 1.2 : 15.6); D += near ? .4 : 1) for (let z = .8; z <= 3; z += .35) for (let x = near ? near[0] - 1.2 : wide ? -9 : -3; x <= (near ? near[0] + 1.2 : wide ? 9 : 3); x += near ? .4 : 1) for (const k of wide ? [.75, .9, 1.06, 1.25, 1.5] : [.7, .8, .9, 1, 1.12, 1.26, 1.42, 1.6]) { const r = score(S, D, z, x, 0, k, wide ? 3 : 2)[0]; if (r > 0) top.push([r, [D, z, x, 0, k]]); }
-    top.sort((a, b) => b[0] - a[0]);
-    const pickd = []; for (const t of top) { if (pickd.length > 25) break; if (!pickd.some(p => Math.abs(p[0] - t[1][0]) < 1.1 && Math.abs(p[1] - t[1][1]) < .4 && Math.abs(p[2] - t[1][2]) < 1.1 && Math.abs(p[4] - t[1][4]) < .1)) pickd.push(t[1]); }
-    const climb = (M, arg, st, it) => { let b = score(M, ...arg); while (it--) { let ok = false; for (let i = 0; i < 5; i++) for (const d of [-1, 1]) { const t = arg.slice(); t[i] += d * st[i]; const r = score(M, ...t); if (r[0] > b[0]) { b = r; arg = t; ok = true; } } if (!ok) st = st.map(v => v / 2); } return [b, arg]; };
-    let best = [-1], arg = null;
-    for (const p of pickd) { let [, a] = climb(S, p, [.4, .15, .4, .008, .05], 14), r; [r, a] = climb(R, a, [.1, .05, .1, .004, .02], 16); if (r[0] > best[0]) { best = r; arg = a; } }
-    if (arg) [best] = climb(R, arg, [.3, .1, .3, .01, .04], 30);
-    let hit = 0, power = 0;
-    if (arg) { // 看得到的線有多少比例真的壓在白線上
-      const v = []; for (const p of L) { const q = view(best[1], w, h, p[0], p[1], 0), a = Math.round(q[0]), b = Math.round(q[1]); if (a >= 1 && a < w - 1 && b >= 1 && b < h - 1) v.push(Math.max(R[b * w + a], R[b * w + a - 1], R[b * w + a + 1], R[(b - 1) * w + a], R[(b + 1) * w + a])); }
-      const t = [...v].sort((a, b) => b - a).slice(0, Math.ceil(v.length * .4)); power = t.reduce((a, b) => a + b, 0) / t.length; hit = v.filter(x => x > .4 * power).length / v.length;
+  // ---- 對準球場線 ----
+  // 把球場線取樣成點，分成 14 段：0 左線 1 右線 2 罰球線 3-5 底線 6-9 三分弧 10-11 底角 12-13 罰球圈。每點是 [x, y, 線的方向 x, y, 第幾段, 在這段裡的位置 -1..1]
+  const PARTS = 14, WEIGH = [1, 1, 1, .5, .5, .5, 1.2, 1.2, 1.2, 1.2, .7, .7, .7, .7]; // 底線常被字和牆邊干擾，少算一點
+  function courtLines(c) {
+    const P = [], B = -c.base, l = c.lane, F = c.ft;
+    const seg = (a, b, n, g) => { for (let i = 0; i < n; i++) { const t = (i + .5) / n; P.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, b[0] - a[0], b[1] - a[1], g, t * 2 - 1]); } };
+    const arc = (r, cy, a0, a1, n, g) => { for (let i = 0; i < n; i++) { const t = (i + .5) / n, a = a0 + (a1 - a0) * t; P.push([r * Math.sin(a), cy + r * Math.cos(a), Math.cos(a), -Math.sin(a), g, t * 2 - 1]); } };
+    seg([-l, B], [-l, F], 22, 0); seg([l, B], [l, F], 22, 1); seg([-l, F], [l, F], 18, 2);
+    seg([-c.half + .1, B], [-l, B], 12, 3); seg([-l, B], [l, B], 12, 4); seg([l, B], [c.half - .1, B], 12, 5);
+    const am = Math.asin(c.side / c.r), yc = Math.sqrt(c.r * c.r - c.side * c.side); for (let j = 0; j < 4; j++) arc(c.r, 0, am * (j / 2 - 1), am * (j / 2 - .5), 14, 6 + j);
+    if (yc - B > .5) { seg([-c.side, B], [-c.side, yc], 9, 10); seg([c.side, B], [c.side, yc], 9, 11); }
+    arc(1.8, F, -Math.PI / 2, 0, 9, 12); arc(1.8, F, 0, Math.PI / 2, 9, 13); return P;
+  }
+
+  // 籃框中心固定在畫面上，找出鏡頭站的位置 (x, D)、高度 z、歪斜 roll 和籃框寬度修正 k，讓球場線壓在地上的線。
+  // 先粗略搜尋，再拿每段線旁邊最近的線修正；線可以比地板亮，也可以比地板暗。near 是使用者說的鏡頭位置
+  function alignCourt(px, w, h, rim, court, near) {
+    if (Math.max(w, h) > 1200) { // 直拿的畫面很大，縮小一半就夠準
+      const W = w >> 1, H = h >> 1, p = new Uint8ClampedArray(W * H * 4); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) for (let c = 0, i = (y * W + x) * 4, j = (y * w + x) * 8; c < 3; c++) p[i + c] = (px[j + c] + px[j + 4 + c] + px[j + w * 4 + c] + px[j + w * 4 + 4 + c]) >> 2;
+      const a = alignCourt(p, W, H, rim.map(q => q.map(v => v / 2)), court, near), up = v => v.map(q => q.map(z => z * 2)); return a && { ...a, rim: up(a.rim), lane: up(a.lane) };
     }
-    const good = hit > .76 && power > 7, c = good ? best[1] : pose(12.425, 1.5, 0, 0, 1); if (!c) return null;
-    return { good, hit, power, score: best[2], cam: c, rim: good ? [-1, 1].map(s => view(c, w, h, s * RIM / 2 * Math.cos(c[4]), s * RIM / 2 * Math.sin(c[4]), 3.05).slice(0, 2)) : rim, lane: [[-l, B], [l, B], [l, F], [-l, F]].map(p => view(c, w, h, p[0], p[1], 0).slice(0, 2)) };
+    const n = w * h, long = Math.max(w, h), u = long / 960, k = Math.max(2, Math.round(long / 240)), tall = Math.max(1, h / w), CAP = 30, P = courtLines(court);
+    const Y = new Float32Array(n); for (let i = 0, j = 0; i < n; i++, j += 4) Y[i] = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) / 256;
+    const rw = Math.hypot(rim[1][0] - rim[0][0], rim[1][1] - rim[0][1]), tx = (rim[0][0] + rim[1][0]) / 2, ty = (rim[0][1] + rim[1][1]) / 2;
+    // a = [x, D, z, roll, k, 籃框中心修正 x, y]，回傳 view() 用的鏡頭參數
+    const pose = ([x, D, z, roll, kk, ex, ey]) => {
+      const f = rw * kk * Math.hypot(D, x, 3.05 - z) / RIM, a0 = (tx + ex * rw - w / 2) / f, b0 = (h / 2 - ty - ey * rw) / f, cr = Math.cos(roll), sr = Math.sin(roll), a = a0 * cr + b0 * sr, b = b0 * cr - a0 * sr, E = 3.05 - z;
+      const X = a * Math.sqrt((x * x + D * D + E * E) / (1 + a * a + b * b)), Z = Math.sqrt(Math.max(1e-6, x * x + D * D - X * X));
+      return [x, D, z, Math.atan2(E, Z) - Math.atan2(b, 1), Math.atan2(Z, X) - Math.atan2(D, -x), roll, f / w];
+    };
+    // 和 view() 一樣，但三角函數只算一次，而且只算地面上的點；第三個值是 0 表示在鏡頭後面
+    const out = new Float64Array(3), ground = c => {
+      const cy = Math.cos(c[4]), sy = Math.sin(c[4]), cp = Math.cos(c[3]), sp = Math.sin(c[3]), cr = Math.cos(c[5]), sr = Math.sin(c[5]), F = c[6] * w, E = -c[2];
+      return (x, y) => { const X0 = x - c[0], Z0 = c[1] - y, X = X0 * cy - Z0 * sy, Z = X0 * sy + Z0 * cy, d = Z * cp + E * sp, v = E * cp - Z * sp; if (d < .3) { out[2] = 0; return out; } const s = F / d; out[0] = w / 2 + s * (X * cr - v * sr); out[1] = h / 2 - s * (X * sr + v * cr); out[2] = s; return out; };
+    };
+    const odd = (a, f) => ((a[1] - 12) / 6) ** 2 * .5 + ((a[2] - 1.5) / 1) ** 2 * .3 + (Math.log(a[4]) / .3) ** 2 * .5 + (a[3] / .06) ** 2 + (Math.log(f / tall / .78) / .7) ** 2 * .5; // 離一般手機的拍法多遠
+
+    // 粗搜尋用的圖：線附近越近越亮
+    const glow = sg => {
+      const S = new Float32Array(n), d = CAP / Math.round(long / 70), e = d * 1.4;
+      for (let y = k; y < h - k; y++) for (let x = k; x < w - k; x++) { const i = y * w + x, v = Y[i], m = Math.max(Math.min(sg * (v - Y[i - k * w]), sg * (v - Y[i + k * w])), Math.min(sg * (v - Y[i - k]), sg * (v - Y[i + k]))); if (m > 4) S[i] = Math.min(CAP, m); }
+      for (let y = 1; y < h; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; S[i] = Math.max(S[i], S[i - 1] - d, S[i - w] - d, S[i - w - 1] - e, S[i - w + 1] - e); }
+      for (let y = h - 2; y >= 0; y--) for (let x = w - 2; x > 0; x--) { const i = y * w + x; S[i] = Math.max(S[i], S[i + 1] - d, S[i + w] - d, S[i + w + 1] - e, S[i + w - 1] - e); }
+      return S;
+    };
+    const rough = (S, a) => {
+      const c = pose(a); if (!(c[6] > .3) || Math.abs(c[3]) > .6) return -1; const p = ground(c); let s = 0, m = 0, t = 0;
+      for (let i = 2; i < P.length; i += 5) { const q = P[i]; if (q[4] > 9) continue; t++; const r = p(q[0], q[1]); if (r[2] && r[0] >= 0 && r[0] < w && r[1] >= 0 && r[1] < h) { s += S[(r[1] | 0) * w + (r[0] | 0)]; m++; } }
+      return m < t * .35 ? -1 : s / m / CAP * (.75 + .25 * m / t) * Math.exp(-.25 * odd(a, c[6]));
+    };
+
+    // 從 (x, y) 沿著垂直方向 (nx, ny) 找最近的線，最遠 r 像素
+    const line = (sg, x, y, nx, ny, r) => {
+      let best = 0, at = null;
+      for (let d = -r; d <= r; d++) {
+        const X = x + nx * d, V = y + ny * d; if (X < k + 1 || V < k + 1 || X > w - k - 2 || V > h - k - 2) continue;
+        const v = Y[Math.round(V) * w + Math.round(X)], c = Math.min(sg * (v - Y[Math.round(V + ny * k) * w + Math.round(X + nx * k)]), sg * (v - Y[Math.round(V - ny * k) * w + Math.round(X - nx * k)]));
+        if (c >= 5) { const e = Math.min(CAP, c) * (1 - .5 * Math.abs(d) / (r + 1)); if (e > best) { best = e; at = d; } }
+      }
+      return at;
+    };
+    // 每一段線：看得到的點有幾個 (N)、其中幾個壓在同一條線上 (I)。偏移量要排成一直線才算，零星的雜點不會被當成球場線
+    const match = (sg, a, r) => {
+      const c = pose(a), p = ground(c), G = Array.from({ length: PARTS }, () => []), tol = 1.3 * u + r * .05;
+      for (const q of P) {
+        const s = p(q[0], q[1]), x = s[0], y = s[1]; if (!s[2] || x < k + 2 || y < k + 2 || x > w - k - 3 || y > h - k - 3) continue;
+        const l = .15 / Math.hypot(q[2], q[3]), v = p(q[0] + q[2] * l, q[1] + q[3] * l), dx = v[0] - x, dy = v[1] - y, e = Math.hypot(dx, dy) || 1, nx = -dy / e, ny = dx / e;
+        G[q[4]].push({ q, x, y, nx, ny, t: q[5], d: line(sg, x, y, nx, ny, r), on: false });
+      }
+      const I = G.map(g => {
+        const f = g.filter(v => v.d != null); if (g.length < 4 || f.length < 3) return 0; let top = 0, fit = null;
+        for (let i = 0; i < f.length; i++) for (let j = i + 1; j < f.length; j++) {
+          const A = f[i], B = f[j], m = (B.d - A.d) / (B.t - A.t); if (B.t - A.t < .25 || Math.abs(m) > r * 1.2) continue;
+          let c = 0; for (const v of f) if (Math.abs(v.d - A.d - m * (v.t - A.t)) <= tol) c++; if (c > top) { top = c; fit = [A, m]; }
+        }
+        if (fit) for (const v of f) v.on = Math.abs(v.d - fit[0].d - fit[1] * (v.t - fit[0].t)) <= tol; return top;
+      });
+      return { c, G, N: G.map(g => g.length), I };
+    };
+    const fine = (sg, a, steps) => {
+      for (const s of steps) {
+        const r = Math.round(s * u), { G, N, I } = match(sg, a, r), T = []; G.forEach((g, i) => { const f = I[i] / Math.max(1, N[i]); if (f >= .4) for (const v of g) if (v.on) T.push([v.q[0], v.q[1], v.x + v.nx * v.d, v.y + v.ny * v.d, v.nx, v.ny, f]); });
+        if (T.length < 16) return a; const g = Math.sqrt(T.length) * .5, lim = Math.max(2, r * .6);
+        const q = solve(b => {
+          const c = pose(b), p = ground(c), R = T.map(t => { const v = p(t[0], t[1]), e = v[2] ? (v[0] - t[2]) * t[4] + (v[1] - t[3]) * t[5] : 30; return t[6] * e / Math.sqrt(1 + (e / lim) ** 2); });
+          R.push(b[2] < .7 ? g * 40 * (.7 - b[2]) : 0, g * b[5] / .1, g * b[6] / .1, g * (b[2] - 1.5) / 1.2, g * b[3] / .03, g * Math.log(Math.max(.05, b[4])) / .25, g * .4 * (b[1] - 12) / 6, g * .4 * Math.log(Math.max(.05, c[6]) / tall / .78) / .5); return R;
+        }, a, 5).p;
+        if (!q.every(Number.isFinite) || q[1] < 2 || q[4] < .3 || q[2] < .6 || q[2] > 4.5) return a; a = q;
+      }
+      return a;
+    };
+    const grade = (sg, a) => {
+      const { c, N, I } = match(sg, a, Math.round(4 * u)); let s = 0, t = 0, seen = 0; I.forEach((v, i) => { if (v >= .4 * N[i]) s += WEIGH[i] * v; t += WEIGH[i] * N[i]; seen += N[i]; });
+      const hit = s / Math.max(1, t); return { sg, a, c, N, I, hit, rate: hit * Math.exp(-.12 * odd(a, c[6])) * Math.min(1, seen / 70) };
+    };
+
+    const all = [], best = (a, b) => b.rate - a.rate, span = (c, r, st) => { const v = []; for (let q = c - r; q <= c + r + 1e-6; q += st) v.push(q); return v; };
+    const xs = near ? span(near[0], 1.5, .6) : span(0, 9, .6), Ds = near ? span(near[1], 1.5, .6) : span(11, 5, .6), zs = span(1.8, 1, .4), ks = [.74, .82, .9, 1, 1.11, 1.23, 1.36];
+    for (const sg of [1, -1]) {
+      const S = glow(sg), top = [], pick = []; for (const D of Ds) for (const x of xs) for (const z of zs) for (const kk of ks) { const a = [x, D, z, 0, kk, 0, 0], s = rough(S, a); if (s > .15) top.push([s, a]); }
+      top.sort((a, b) => b[0] - a[0]);
+      for (const [, a] of top.slice(0, 3000)) { if (pick.length > 23) break; if (!pick.some(p => Math.abs(p[0] - a[0]) < 1.3 && Math.abs(p[1] - a[1]) < 1.3 && Math.abs(p[2] - a[2]) < .7 && Math.abs(Math.log(p[4] / a[4])) < .15)) pick.push(a); }
+      for (const a of pick) all.push(grade(sg, fine(sg, a, [14, 11, 9, 7, 6])));
+    }
+    if (!all.length) return null; all.sort(best); all.unshift(...all.slice(0, 4).map(q => grade(q.sg, fine(q.sg, q.a, [6, 5, 4]))).sort(best));
+
+    // 要夠清楚才算對準：禁區兩側的線都壓到，而且有罰球線或三分弧可以定出遠近；看得到三分弧就要壓到；也不能有另一種差不多好的對法
+    const { c, N, I, hit, rate } = all[0], on = i => N[i] ? I[i] / N[i] : 0, sum = (v, a) => a.reduce((s, i) => s + v[i], 0), bow = [6, 7, 8, 9], arc = sum(N, bow);
+    const Q = [[-2.4, 1], [2.4, 1], [0, 4.2], [0, 7], [4, 4], [-4, 4]], p0 = ground(c), at = Q.map(q => [...p0(...q)]); let rival = 0;
+    for (const q of all) { if (q.rate <= rival) continue; const p = ground(q.c); if (Q.some((s, i) => { const v = p(...s), [x, y, m] = at[i]; return m && x > 0 && x < w && y < h && Math.hypot(v[0] - x, (v[1] - y) * 3) / m > .6; })) rival = q.rate; }
+    const good = hit > .62 && rate - rival > .08 && [0, 1].every(i => N[i] > 7 && on(i) > .55) && (N[2] > 9 && on(2) > .6 || sum(I, bow.filter(i => N[i] > 7 && on(i) >= .6)) > 19) && (arc < 14 || sum(I, bow) > .62 * arc);
+    const l = court.lane, B = -court.base, F = court.ft, r = good ? [-1, 1].map(s => view(c, w, h, s * RIM / 2 * Math.cos(c[4]), s * RIM / 2 * Math.sin(c[4]), 3.05).slice(0, 2)) : rim;
+    return { good, hit, rate, rival, cam: c, rim: r, lane: [[-l, B], [l, B], [l, F], [-l, F]].map(p => view(c, w, h, p[0], p[1], 0).slice(0, 2)) };
   }
   return { Detector, homography, project, guessLane, solveCamera, view, fitArc, findHoop, alignCourt, solve };
 })();

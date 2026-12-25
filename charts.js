@@ -2,6 +2,7 @@ const h = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) +
 const COURTS = {
   fiba: { name: ['FIBA (6.75 m arc)', 'FIBA（三分線 6.75 公尺）'], lane: 2.45, base: 1.575, ft: 4.225, side: 6.6, r: 6.75, half: 7.5 },
   nba: { name: ['NBA (7.24 m arc)', 'NBA（三分線 7.24 公尺）'], lane: 2.44, base: 1.575, ft: 4.215, side: 6.706, r: 7.24, half: 7.62 },
+  hs: { name: ['US high school (6.02 m arc)', '美國高中（三分線 6.02 公尺）'], lane: 1.83, base: 1.6, ft: 4.19, side: 6.02, r: 6.02, half: 7.62 },
 };
 const RA = 2.44;
 const cornerY = c => Math.sqrt(c.r * c.r - c.side * c.side);
