@@ -297,7 +297,8 @@ const Live = (() => {
     for (const r of o.men || []) L.ring.push(r); while (L.ring.length && (L.ring[0].t < t - 3.2 || L.ring[0].t > t)) L.ring.shift();
     if (o.beats) dribble(o.beats); if (o.shot) auto(o.shot, t); if (o.spots) spots(o.spots); if (L.ending) return;
     if (o.moved && L.n > 30) { L.trail = []; if (L.src === 'file') $('#vid').currentTime = t; return find(_('The camera moved. Re-aligning…', '鏡頭動到了，重新對準中…')); }
-    if (L.n > 90 && (L.eng.bg && L.src !== 'file' ? L.ms_ > 31 && L.eng.wait > 6 : L.ms_ > (L.eng.bg ? 70 : 26)) && L.pw > 640 && L.src !== 'demo' && !o.busy) { L.pw = 640; drift(); return startRun(); } // 手機跑不動就降解析度
+    L.late = L.eng.wait > 6 ? (L.late || 0) + 1 : 0; // 一直追不上才算慢，偶爾忙一下排隊就好
+    if (L.n > 90 && (L.eng.bg && L.src !== 'file' ? L.late > 45 : L.ms_ > (L.eng.bg ? 70 : 26)) && L.pw > 640 && L.src !== 'demo' && !o.busy) { L.pw = 640; drift(); return startRun(); } // 手機跑不動就降解析度
     draw();
   }
   function upd(o) { for (const k of ['R', 'cx', 'cy', 'cam', 'lock', 'base', 'busy']) L.det[k] = o[k]; L.det.path = o.path; }
