@@ -246,7 +246,7 @@ const Vision = (() => {
 
     // 校正：籃框兩點、禁區四點、球場尺寸
     calibrate(rim, lane, court) {
-      this.setRim(rim[0], rim[1]);
+      this.setRim(rim[0], rim[1]); this.half = court.half;
       this.H = homography(lane, paint(court));
       const k = solveCamera(rim, lane, this.w, this.h, court);
       this.cam = k && k.err < 12 ? k.c : null;
@@ -449,7 +449,7 @@ const Vision = (() => {
       this.tracks = this.tracks.filter(k => {
         const a = k.pts[k.pts.length - 1];
         if (t - a.t < .22) return true;
-        if (k.pts.length > 4 && k.vy < -2 * this.R) this.gone.push(k); // 往上飛的時候不見了：飛出畫面上緣，或背景太雜看不到
+        if ((k.pts.length > 4 || k.pts.length > 2 && a.d > .8 * D && a.y + k.vy * .2 < 0) && k.vy < -2 * this.R) this.gone.push(k); // 往上飛的時候不見了：飛出畫面上緣（人離鏡頭近時只看得到三、四格），或背景太雜看不到
         return false;
       });
       this.gone = this.gone.filter(k => t - k.pts[k.pts.length - 1].t < 2);
@@ -542,7 +542,8 @@ const Vision = (() => {
       if (a.y <= b.y || Math.abs(a.x - cx) > 2.6 * R || a.y < cy - 2.2 * R || a.y > cy + .4 * R) return false;
       let top = 1e9; for (const p of all) if (p.y < top) top = p.y;
       const drop = !k.before && (own[0].y < 3.5 * own[0].d || this.plunge(k)); // 高弧度的球從畫面上緣落下來
-      if (top > cy - .35 * R || (drop ? own[0].y > cy - R : s.y - top < .4 * R)) return false;
+      const back = own[0].y < cy - R && (k.before ? own[0].y < 3.5 * own[0].d : Math.min(own[0].x, this.w - own[0].x) < 3 * own[0].d); // 飛出上緣又回來，或投籃的人在畫面外、球從旁邊飛進來
+      if (top > cy - .35 * R || !back && (drop ? own[0].y > cy - R : s.y - top < .4 * R)) return false;
       const size = own.slice(-4).reduce((m, p) => m + p.d, 0) / Math.min(4, own.length);
       if (size > 1.75 * D) return false;
       const far = Math.hypot(s.x - cx, s.y - cy);
@@ -690,8 +691,19 @@ const Vision = (() => {
         o.pos = this.locate(q); o.guess = true; return o;
       }
       if (this.cam) {
-        const pre = s.path.slice(0, s.pre + 3), run = n => fitArc(pre, this.cam, this.w, this.h, this.cy, this.R, n), g = run(null);
+        const all = s.path.slice(0, s.pre + 3), off = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]), run = n => fitArc(pre, this.cam, this.w, this.h, this.cy, this.R, n); let pre = all, g = run(null);
+        // 去掉開頭那幾格後明顯更像拋物線就去掉：球可能還在手上，或飛出畫面再回來時接錯成出手前舉球的動作
+        const skip = (from, k) => { const was = pre; pre = all.filter(p => p.t >= from); const c = pre.length > 5 && run(null); if (c && c.span > .3 && (!g || c.err < k * g.err)) g = c; else pre = was; return pre !== was; };
+        const hop = all.findIndex((p, i) => i && p.t - all[i - 1].t > .3), late = hop > 0 && all.length - hop > 5 && fitArc(all.slice(hop), this.cam, this.w, this.h, this.cy, this.R, null); for (const d of [.1, .2]) skip(t0 + d, .6);
+        // 只看後半段推回去，出手比前面那幾格還晚，地方也不一樣：前面那幾格是出手前舉球
+        const lift = late && g && late.err < Math.min(3, g.err) && all[hop].t - late.gap > all[hop - 1].t + .1 && off(late.rel, g.rel) > 1.2;
+        if (hop > 0 && skip(all[hop].t, lift ? 1 : .55)) near = o.box = null;
         let f = near ? run(near) : g;
+        // 整段都看得到、又很像拋物線時，推回去的出手位置比認人還準：人站的地方差太多就是認錯人
+        if (near && g && g.err < 3 && g.gap < .35 && g.span > .4) {
+          const lim = 1 + g.err / 4, ok = s.who.map(q => ({ q, c: spot(q) })).filter(v => v.c && off(v.c, g.rel) < lim).sort((a, b) => off(a.c, g.rel) - off(b.c, g.rel))[0];
+          if (off(near, g.rel) > lim) { if (ok) { near = ok.c; s.feet = ok.q; o.box = ok.q.box; f = run(near); } else { near = null; f = g; if (off(s.who.map(spot).find(Boolean), g.rel) > 2.5) o.box = null; } }
+        }
         if (near && g && g.gap < .4 && g.span > .8) { // 從出手就看得到整段軌跡：用球飛的樣子檢查是不是這個人投的。腳被擋住或旁邊有隊友時會認錯人
           for (const q of s.who) { const c = q !== s.feet && spot(q), e = c && run(c); if (e && (!f || e.err < f.err)) { f = e; near = c; s.feet = q; o.box = q.box; } }
           // 遠近本來就比較難從軌跡算準，所以從鏡頭看去在同一個方向時放寬
@@ -700,14 +712,24 @@ const Vision = (() => {
         }
         // 第一眼看到球時，球已經在這個人頭上 3 公尺以上，表示沒看到出手：球飛的樣子也要指向這個人，不然可能只是球從隊友頭上飛過
         if (near && s.path[0].y < view(this.cam, this.w, this.h, near[0], near[1], 3)[1] && !(f && Math.hypot(f.rel[0] - near[0], f.rel[1] - near[1]) < 2.5)) { near = o.box = null; f = g; }
+        let edge = null; // 腳在畫面下緣以外：這個人一定比下緣那條線更靠近鏡頭
+        // 沒看到出手：用後面的軌跡往回推出手的時間和地方，那時站在那裡的人就是投籃的人。有兩個人都說得通就不猜
+        if (!near && g && g.err < 6 && g.gap > .25 && g.gap < 1.4) {
+          const p = view(this.cam, this.w, this.h, g.rel[0], g.rel[1], 2.4), fit = [];
+          for (const q of this.shooters({ t: pre[0].t - g.gap, x: p[0], y: p[1], d: BALL * p[2] })) {
+            if (q.cut && this.H) { const c = project(this.H, q.x, this.h - 1), to = v => off(v, this.cam); if (off(c, g.rel) < 2.5 && to(c) < to(g.rel)) edge = c; continue; }
+            const c = spot(q), e = c && Math.abs(c[0]) < this.half + .3 && run(c); if (e && e.err < g.err * 1.15 + .5 && Math.hypot(e.rel[0] - c[0], e.rel[1] - c[1]) < 1.2) fit.push({ q, c, e });
+          }
+          fit.sort((a, b) => a.e.err - b.e.err); if (fit.length && fit.every(v => Math.hypot(v.c[0] - fit[0].c[0], v.c[1] - fit[0].c[1]) < 1)) { near = fit[0].c; f = fit[0].e; s.feet = fit[0].q; o.box = s.feet.box; o.guess = true; o.t0 = pre[0].t - f.gap; }
+        }
         if (f && f.err < 6) {
           if (f.arc > 20 && f.arc < 75) { o.arc = f.arc; o.peak = f.peak; } // 只看到飛行的後半段時，站位推不準，寧可不標
-          if (!near && f.gap < .6 && Math.abs(f.rel[0]) < 8.5 && f.rel[1] > -1.4 && f.rel[1] < 11) { o.pos = f.rel; o.guess = true; }
+          const rel = edge || f.rel, side = Math.abs(rel[0]); if (!near && (f.gap < .6 || f.gap < 1.05 && f.err < 3 && f.span > .35) && side < this.half + 1.5 && rel[1] > -1.4 && rel[1] < 11) { o.pos = [Math.sign(rel[0]) * Math.min(side, this.half - .1), rel[1]]; o.guess = true; if (f.gap > .25) o.t0 = pre[0].t - f.gap; } // 不會在場外投，超出邊線一點就算在邊線上
         }
       }
       if (near) {
         o.pos = near;
-        const at = (a, b) => this.people.filter(f => f.t >= t0 + a && f.t <= t0 + b).map(f => f.p.reduce((m, p) => { const e = Math.abs(p.fx - s.feet.x); return e < s.feet.h * .5 && (!m || e < Math.abs(m.fx - s.feet.x)) ? p : m; }, null)).filter(Boolean);
+        const at = (a, b) => this.people.filter(f => f.t >= o.t0 + a && f.t <= o.t0 + b).map(f => f.p.reduce((m, p) => { const e = Math.abs(p.fx - s.feet.x); return e < s.feet.h * .5 && (!m || e < Math.abs(m.fx - s.feet.x)) ? p : m; }, null)).filter(Boolean);
         const mid = (a, k) => a.map(k).sort((x, y) => x - y)[a.length >> 1];
         const up = at(-.35, .4), k = this.cam ? view(this.cam, this.w, this.h, near[0], near[1], 0)[2] : 0;
         if (up.length > 3 && k) {
