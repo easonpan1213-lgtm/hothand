@@ -111,7 +111,7 @@ const Vision = (() => {
     const q = best.p, L = Math.hypot(q[3], q[4]), peak = q[2] + q[5] ** 2 / (2 * G);
     if (!(peak > 3.05 && peak < 9) || L > 14) return null;
     const vz = Math.sqrt(2 * G * (peak - 3.05)), tr = t1 + q[5] / G - Math.sqrt(2 * G * Math.max(0, peak - 2.4)) / G, rel = at(q, tr);
-    return { arc: Math.atan2(vz, L) * 180 / Math.PI, peak, rel: [rel[0], rel[1]], err: Math.sqrt(best.cost / use.length) };
+    return { arc: Math.atan2(vz, L) * 180 / Math.PI, peak, rel: [rel[0], rel[1]], gap: t0 - tr, span: T, err: Math.sqrt(best.cost / use.length) };
   }
 
   const floor = (cam, w, h) => { const g = [[-2, -1], [2, -1], [2, 2], [-2, 2]]; return homography(g.map(p => view(cam, w, h, p[0], p[1], 0).slice(0, 2)), g); };
@@ -163,7 +163,7 @@ const Vision = (() => {
       this.cx += a; this.cy += b; this.base[0] += a; this.base[1] += b; lock.dx = lock.dy = 0;
       const all = new Set(), pt = p => p && all.add(p); for (const k of [...this.tracks, ...this.gone]) { k.pts.forEach(pt); k.before?.forEach(pt); } if (this.shot) { const s = this.shot; s.path.forEach(pt); s.hoop.forEach(pt); pt(s.feet); } this.balls.forEach(pt); this.fixed.forEach(pt); this.fixed.forEach(pt);
       for (const p of all) { p.x += a; p.y += b; }
-      const men = new Set(this.shot?.feet ? [this.shot.feet.box] : []); for (const f of this.people) f.p.forEach(p => men.add(p)); for (const p of men) { p.x0 += a; p.x1 += a; p.fx += a; p.y0 += b; p.y1 += b; }
+      const men = new Set(this.shot?.who.map(q => q.box)); for (const f of this.people) f.p.forEach(p => men.add(p)); for (const p of men) { p.x0 += a; p.x1 += a; p.fx += a; p.y0 += b; p.y1 += b; }
       if (this.cam) { // 鏡頭還在原地，只是轉了方向
         const c = this.cam.slice(), v0 = view(c, w, h, 0, 0, 3.05), tx = v0[0] + a, ty = v0[1] + b;
         for (let i = 0; i < 8; i++) { const v = view(c, w, h, 0, 0, 3.05); c[4] += (v[0] - tx) / (c[6] * w); c[3] += (ty - v[1]) / (c[6] * w); }
@@ -552,34 +552,36 @@ const Vision = (() => {
       return true;
     }
 
-    shooter(p0) {
-      const t0 = p0.t; let best = null, bd = 1e9;
+    // 出手的人：球剛離手時在球附近的每個人都是候選，按 2D 距離排序。同一個人在幾格裡的框合在一起
+    shooters(p0) {
+      const t0 = p0.t, all = [];
       for (const f of this.people) {
         if (f.t < t0 - .25 || f.t > t0 + .1) continue;
         for (const p of f.p) {
           const h = p.y1 - p.y0, mx = (p.x0 + p.x1) / 2, dx = Math.abs(p0.x - mx);
           if (dx > h * .7 || p0.y > p.y0 + h * .55 || p0.y < p.y0 - h * .9 || p0.d > h * .29) continue; // 球比這個人該拿的球大一倍以上：出手的人在畫面外，這是後面的別人
-          const e = dx + Math.abs(p0.y - p.y0) * .5 + Math.abs(f.t - t0) * h * .5;
-          if (e < bd) { bd = e; best = p; }
+          const e = dx + Math.abs(p0.y - p.y0) * .5 + Math.abs(f.t - t0) * h * .5, o = all.find(o => Math.abs(o.box.fx - p.fx) < h * .3 && Math.abs(o.box.y1 - p.y1) < h * .35);
+          if (!o) all.push({ e, box: p }); else if (e < o.e) { o.e = e; o.box = p; }
         }
       }
-      if (!best) return null;
-      const h = best.y1 - best.y0, feet = [];
-      for (const f of this.people) {
-        if (f.t < t0 - .7 || f.t > t0 + .05) continue;
-        for (const p of f.p) if (Math.abs(p.fx - best.fx) < h * .3 && Math.abs(p.y1 - best.y1) < h * .35) feet.push([p.fx, p.y1]);
-      }
-      feet.sort((a, b) => b[1] - a[1]); // 起跳前腳踩在地上：取最低的位置
-      const q = feet.slice(Math.floor(feet.length * .1), Math.max(1, Math.ceil(feet.length * .5)));
-      const m = i => q.map(v => v[i]).sort((a, b) => a - b)[q.length >> 1];
-      return q.length ? { x: m(0), y: m(1), h, box: best, cut: m(1) >= this.h - 2 } : null;
+      return all.sort((a, b) => a.e - b.e).slice(0, 4).map(({ e, box }) => {
+        const h = box.y1 - box.y0, feet = [];
+        for (const f of this.people) {
+          if (f.t < t0 - .7 || f.t > t0 + .05) continue;
+          for (const p of f.p) if (Math.abs(p.fx - box.fx) < h * .3 && Math.abs(p.y1 - box.y1) < h * .35) feet.push([p.fx, p.y1]);
+        }
+        feet.sort((a, b) => b[1] - a[1]); // 起跳前腳踩在地上：取最低的位置
+        const q = feet.slice(Math.floor(feet.length * .1), Math.max(1, Math.ceil(feet.length * .5)));
+        const m = i => q.map(v => v[i]).sort((a, b) => a - b)[q.length >> 1];
+        return q.length ? { e, x: m(0), y: m(1), h, box, cut: m(1) >= this.h - 2 } : null;
+      }).filter(Boolean);
     }
 
     // 開始跟一球
     open(k, t) {
       const path = this.trim(k.before ? k.before.concat(k.pts) : k.pts);
       const own = k.pts.slice(-6), md = a => a.sort((x, y) => x - y)[a.length >> 1], tones = own.map(p => p.tone).filter(Boolean);
-      this.shot = { tone: tones.length ? [0, 1, 2].map(i => md(tones.map(q => q[i]))) : null, d: md(own.map(p => p.d)), t, k, path, pre: path.length, feet: this.shooter(path[0]), hoop: path.slice(-3), n: k.pts.length };
+      this.shot = { tone: tones.length ? [0, 1, 2].map(i => md(tones.map(q => q[i]))) : null, d: md(own.map(p => p.d)), t, k, path, pre: path.length, who: this.shooters(path[0]), hoop: path.slice(-3), n: k.pts.length }; this.shot.feet = this.shot.who[0] || null;
       return { type: 'start', path };
     }
 
@@ -674,27 +676,28 @@ const Vision = (() => {
       const s = this.shot, t0 = s.path[0].t; this.shot = null; if (made && conf >= .9 && this.rise > .06) { this.swings.push(this.rise); if (this.swings.length > 9) this.swings.shift(); }
       this.why = { x: s.cross?.x, off: s.off, slow: s.slow, veil: s.veil, wide: s.wide, bounce: !!s.bounce, rise: this.rise, at: s.cross?.t ?? s.at }; this.rise = null; this.quiet = t + .7; this.tracks = [];
       const o = { type: 'shot', base: this.base.slice(), made, conf, path: s.path, pre: s.pre, t, t0, box: s.feet && s.feet.box, pos: null };
-      let near = null;
-      if (s.feet && !s.feet.cut && this.H) {
-        const c = project(this.H, s.feet.x, s.feet.y), ok = c[1] > -1.7 && c[1] < 13 && Math.abs(c[0]) < 9;
-        // 換算身高合理才相信這個站位
-        if (ok && this.cam) { const k = view(this.cam, this.w, this.h, c[0], c[1], 1)[2], tall = s.feet.h / k; if (tall > 1.1 && tall < 3) near = c; }
-        else if (ok) near = c;
-      }
+      // 候選的人腳下在球場的哪裡；換算身高合理才相信
+      const spot = q => {
+        if (q.cut || !this.H) return null; const c = project(this.H, q.x, q.y); if (!(c[1] > -1.7 && c[1] < 13 && Math.abs(c[0]) < 9)) return null;
+        if (this.cam) { const tall = q.h / view(this.cam, this.w, this.h, c[0], c[1], 1)[2]; if (!(tall > 1.1 && tall < 3)) return null; } return c;
+      };
+      let near = null; for (const q of s.who) if (near = spot(q)) { s.feet = q; o.box = q.box; break; }
       if (this.est) {
         const q = { t: t0, path: s.path.slice(0, s.pre + 3), feet: s.feet }; this.seen.push(q);
         o.pos = this.locate(q); o.guess = true; return o;
       }
       if (this.cam) {
-        const pre = s.path.slice(0, s.pre + 3), run = n => fitArc(pre, this.cam, this.w, this.h, this.cy, this.R, n);
-        let f = run(near);
-        if (near) { // 腳被擋住時站位會錯：和純軌跡推算的結果互相檢查
-          const g = run(null);
-          if (g && g.err < 3 && Math.hypot(g.rel[0] - near[0], g.rel[1] - near[1]) > 1.2 && (!f || f.err > g.err * 1.8 + .4)) { f = g; near = null; }
+        const pre = s.path.slice(0, s.pre + 3), run = n => fitArc(pre, this.cam, this.w, this.h, this.cy, this.R, n), g = run(null);
+        let f = near ? run(near) : g;
+        if (near && g && g.gap < .4 && g.span > .8) { // 從出手就看得到整段軌跡：用球飛的樣子檢查是不是這個人投的。腳被擋住或旁邊有隊友時會認錯人
+          for (const q of s.who) { const c = q !== s.feet && spot(q), e = c && run(c); if (e && (!f || e.err < f.err)) { f = e; near = c; s.feet = q; o.box = q.box; } }
+          // 遠近本來就比較難從軌跡算準，所以從鏡頭看去在同一個方向時放寬
+          const gap = Math.hypot(g.rel[0] - near[0], g.rel[1] - near[1]), way = p => Math.atan2(p[0] - this.cam[0], this.cam[1] - p[1]), side = Math.abs(way(g.rel) - way(near)) * Math.hypot(near[0] - this.cam[0], near[1] - this.cam[1]), worse = f ? f.err ** 2 - g.err ** 2 : 1e9, e2 = Math.max(3, g.err ** 2);
+          if (gap > 1.2 && (worse > .6 * e2 || worse > .25 * e2 && (side > .6 || gap > 4.5))) { if (gap > 2.5) o.box = null; f = g; near = null; }
         }
         if (f && f.err < 6) {
-          if (f.arc > 20 && f.arc < 75) { o.arc = f.arc; o.peak = f.peak; }
-          if (!near && Math.abs(f.rel[0]) < 8 && f.rel[1] > -1.4 && f.rel[1] < 11) { o.pos = f.rel; o.guess = true; }
+          if (f.arc > 20 && f.arc < 75) { o.arc = f.arc; o.peak = f.peak; } // 只看到飛行的後半段時，站位推不準，寧可不標
+          if (!near && f.gap < .6 && Math.abs(f.rel[0]) < 8.5 && f.rel[1] > -1.4 && f.rel[1] < 11) { o.pos = f.rel; o.guess = true; }
         }
       }
       if (near) {
