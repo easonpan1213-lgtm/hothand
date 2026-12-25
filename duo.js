@@ -137,7 +137,7 @@ const Duo = (() => {
       if (!L?.run || L.step !== 'run') return; const o = n.off + n.lag, b = { ...m, t0: m.t0 - o, h: m.h - o, made: m.made ? 1 : 0, conf: Math.max(0, Math.min(1, m.conf)), path: m.path.map(p => [p[0] - o, p[1], p[2]]) };
       const a = mine.find(a => a.L === L && !a.done && Math.abs(a.h - b.h) < .6); a ? merge(a, b) : wait.push(b);
     } else if (m.k === 'form') {
-      const a = mine.find(a => a.t0 === m.id); if (!a || !a.L.s.shots.includes(a.s)) return; const s = a.s, put = (k, v, lo, hi, r) => { if (num(v) && v > lo && v < hi && (m.side || s[k] == null)) s[k] = r(v); };
+      const a = mine.find(a => a.t0 === m.id); if (!a || !a.L.s.shots.includes(a.s) || a.s.w > 3) return; const s = a.s, put = (k, v, lo, hi, r) => { if (num(v) && v > lo && v < hi && (m.side || s[k] == null)) s[k] = r(v); };
       if (m.side) formed.add(s); put('r', m.r, .15, 1.7, v => +v.toFixed(2)); put('k', m.knee, 0, 150, Math.round); put('e', m.elbow, 10, 180, Math.round); store(a.L);
     }
   }

@@ -25,18 +25,19 @@ const Store = (() => {
   S.save = s => { s.up = Date.now(); S.all[s.id] = s; dirty.add(s.id); local(); later(s.id); };
   S.saveCfg = () => { S.cfg.up = Date.now(); put('cfg', S.cfg); dirty.add('cfg'); put('dirty', [...dirty]); later('cfg'); };
   S.remove = id => { delete S.all[id]; dirty.delete(id); dead.add(id); local(); later(id); Clips.remove(id); };
-  S.list = () => Object.values(S.all).filter(s => s.shots.length).sort((a, b) => b.start - a.start);
+  const kept = s => s.shots.length || s.b?.length > 4;
+  S.list = () => Object.values(S.all).filter(kept).sort((a, b) => b.start - a.start);
   // 備份：匯出成一個檔案，在另一台裝置或新網站匯入。匯入的檔案不可信，逐欄檢查後才收
-  S.dump = () => JSON.stringify({ app: 'hothand', v: 1, at: Date.now(), cfg: S.cfg, sessions: Object.values(S.all).filter(s => s.shots.length) });
+  S.dump = () => JSON.stringify({ app: 'hothand', v: 1, at: Date.now(), cfg: S.cfg, sessions: Object.values(S.all).filter(kept) });
   const num = v => typeof v === 'number' && isFinite(v), str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '', okId = v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v) && !(v in {}), list = v => Array.isArray(v) ? v : [];
   const clean = s => {
     if (!s || !okId(s.id) || !num(s.start)) return null;
     const shots = list(s.shots).slice(0, 5000).filter(q => q && num(q.t)).map(q => {
-      const o = { m: q.m ? 1 : 0, c: num(q.c) ? q.c : 1 }; for (const k of 'txygapjdvrkeh') if (num(q[k])) o[k] = q[k];
-      if (o.x == null || o.y == null) delete o.x, delete o.y; for (const k of ['l', 'o']) if (list(q[k]).length && q[k].every(num)) o[k] = q[k].slice(0, 400); return o;
+      const o = { m: q.m ? 1 : 0, c: num(q.c) ? q.c : 1 }; for (const k of 'txygapjdvrkehn') if (num(q[k])) o[k] = q[k];
+      if (o.x == null || o.y == null) delete o.x, delete o.y; if (Moves.KIND[q.w]) o.w = +q.w; if (q.f === 0 || q.f === 1) o.f = q.f; for (const k of ['l', 'o']) if (list(q[k]).length && q[k].every(num)) o[k] = q[k].slice(0, 400); return o;
     });
-    if (!shots.length) return null;
-    const v = s.view, o = { id: s.id, start: s.start, secs: num(s.secs) ? s.secs : 0, up: num(s.up) ? s.up : s.start, drill: str(s.drill, 24) || 'mix', auto: s.auto ? 1 : 0, player: okId(s.player) ? s.player : 'me', place: str(s.place, 60), tags: list(s.tags).filter(t => typeof t === 'string').slice(0, 20).map(t => t.slice(0, 30)), note: str(s.note, 500), src: str(s.src, 10), court: s.court === 'nba' ? 'nba' : 'fiba', shots };
+    const b = list(s.b).filter(num).slice(0, 20000); if (!kept({ shots, b })) return null;
+    const v = s.view, o = { id: s.id, start: s.start, secs: num(s.secs) ? s.secs : 0, up: num(s.up) ? s.up : s.start, drill: str(s.drill, 24) || 'mix', auto: s.auto ? 1 : 0, player: okId(s.player) ? s.player : 'me', place: str(s.place, 60), tags: list(s.tags).filter(t => typeof t === 'string').slice(0, 20).map(t => t.slice(0, 30)), note: str(s.note, 500), src: str(s.src, 10), court: s.court === 'nba' ? 'nba' : 'fiba', shots }; if (b.length) o.b = b;
     if (['full', 'wing', 'spots', 'est', 'basic'].includes(s.tier)) o.tier = s.tier; if (v && ['cx', 'cy', 'r', 'a'].every(k => num(v[k]))) o.view = { cx: v.cx, cy: v.cy, r: v.r, a: v.a }; 
     if (s.duo && ['n', 'f', 'a'].every(k => num(s.duo[k]))) o.duo = { n: s.duo.n, f: s.duo.f, a: s.duo.a }; return norm(o);
   };
@@ -92,5 +93,5 @@ const Clips = (() => {
 
 // 介面語言：英文為主，可切換中文
 const _ = (en, zh) => Store.cfg.lang === 'zh' ? zh : en;
-const DRILLS = { mix: ['Mixed shooting', '綜合投籃'], ft: ['Free throws', '罰球'], '3pt': ['Three-pointers', '三分球'], mid: ['Mid-range', '中距離'], rim: ['At the rim', '籃下'] };
+const DRILLS = { mix: ['Mixed shooting', '綜合投籃'], ft: ['Free throws', '罰球'], '3pt': ['Three-pointers', '三分球'], mid: ['Mid-range', '中距離'], rim: ['At the rim', '籃下'], dr: ['Ball handling', '運球練習'] };
 const dname = d => DRILLS[d] ? _(...DRILLS[d]) : d;

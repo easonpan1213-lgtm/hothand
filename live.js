@@ -4,7 +4,7 @@ const clock = s => { s = Math.floor(s); const m = Math.floor(s / 60) % 60, a = S
 const areaName = (c, s) => s.x == null ? _('No location', '沒有位置') : zname(zoneOf(c, s.x, s.y));
 // 依照實際站位自動分類這次練習
 function autoDrill(s) {
-  const c = COURTS[s.court] || COURTS.fiba, a = s.shots.filter(q => q.x != null), r = f => a.filter(f).length / a.length; if (a.length < 3) return 'mix';
+  const c = COURTS[s.court] || COURTS.fiba, a = s.shots.filter(q => q.x != null), r = f => a.filter(f).length / a.length; if (!s.shots.length) return 'dr'; if (a.length < 3) return 'mix';
   if (r(q => Math.abs(q.x) < .8 && q.y > c.ft - .7 && q.y < c.ft + .9) >= .7) return 'ft'; if (r(q => isThree(c, q.x, q.y)) >= .7) return '3pt';
   if (r(q => zoneOf(c, q.x, q.y) === 'rim') >= .7) return 'rim'; if (r(q => !isThree(c, q.x, q.y) && zoneOf(c, q.x, q.y) !== 'rim') >= .7) return 'mid'; return 'mix';
 }
@@ -29,7 +29,7 @@ const Live = (() => {
     el.innerHTML = `<div class="bar1"><span id="clock" class="num">0:00</span><select id="camSel" aria-label="${_('Choose camera', '選擇鏡頭')}" hidden></select><button id="bVoice" aria-pressed="false" hidden>${_('Voice', '語音')}</button><button id="bDuo" hidden></button><button id="bCal" hidden>${_('Re-align', '重新對準')}</button><button id="bSnd">${snd()}</button><button id="bPick" ${src === 'file' ? '' : 'hidden'}>${_('Change video', '換影片')}</button><button id="bX" ${src === 'manual' ? 'hidden' : ''} aria-label="${_('Close', '關閉')}">✕</button></div>
     <div id="stage"><video id="vid" playsinline muted hidden></video><canvas id="ov"></canvas><canvas id="loupe" width="150" height="150" hidden></canvas><p id="msg" hidden></p></div>
     <div id="side"><div id="readyBox" hidden></div><div id="calBox" hidden><p id="calTxt"></p><div class="ctl"><button id="calBack"></button><button id="calOk"></button></div></div>
-    <div id="runBox"><div id="score"><b class="num" id="sN">0/0</b><b class="num p" id="sP">–</b></div><div id="last"></div><div class="mm"><button id="bOut">${_('Miss', '沒進')}</button><button id="bIn">${_('Make', '進')}</button></div><div class="ctl"><button id="bUndo" disabled>${_('Undo', '復原')}</button><button id="bPause">${_('Pause', '暫停')}</button><button id="bEnd">${_('Finish', '結束')}</button></div></div></div>`;
+    <div id="runBox"><div id="score"><b class="num" id="sN">0/0</b><b class="num p" id="sP">–</b><span class="mut" id="sD"></span></div><div id="last"></div><div class="mm"><button id="bOut">${_('Miss', '沒進')}</button><button id="bIn">${_('Make', '進')}</button></div><div class="ctl"><button id="bUndo" disabled>${_('Undo', '復原')}</button><button id="bPause">${_('Pause', '暫停')}</button><button id="bEnd">${_('Finish', '結束')}</button></div></div></div>`;
     $('#bIn').onclick = () => manual(1); $('#bOut').onclick = () => manual(0); $('#bUndo').onclick = undo;
     $('#bPause').onclick = () => pause(L.run); $('#bEnd').onclick = finish; $('#calOk').onclick = calNext;
     $('#calBack').onclick = () => { if (L.step === 'lane') { L.step = 'rim'; calUI(); } else if (L.began) startRun(); else find(); };
@@ -81,8 +81,10 @@ const Live = (() => {
     if (L !== l) return; if (!ok) { close(); return toast(_('This video format can’t be played. Use MP4 or MOV.', '這個影片格式無法播放，請改用 MP4 或 MOV。')); }
     v.currentTime = .01; v.onended = finish; say(''); begin(v);
   }
+  // 示範：每種動作各來一次
+  const DEMO = [{ k: 'set', to: [-.6, 4.9] }, { k: 'pull', from: [2.6, 6.8], to: [1.4, 5], n: 2 }, { k: 'layup', from: [-3, 6], to: [-.75, .75], n: 4, hand: -1 }, { k: 'set', to: [-3.6, 6.2] }, { k: 'float', from: [1.5, 7], to: [.9, 3], n: 3 }, { k: 'move', from: [-4, 4], to: [2, 4.6], n: 3 }, { k: 'layup', from: [3.4, 6.4], to: [.75, .75], n: 4 }, { k: 'set', to: [4.4, 2.6] }];
   function demo() {
-    open('demo', { gym: new DemoGym(960, 540, { seed: 17586, spread: .5, noise: 3 }) });
+    open('demo', { gym: new DemoGym(960, 540, { seed: 17586, spread: .5, noise: 3, plays: DEMO }) });
     const cv = L.gym.cv; $('#stage').prepend(cv); L.el = cv; L.rec = null;
     L.gym.step(1 / 60); begin(cv); 
   }
@@ -157,7 +159,7 @@ const Live = (() => {
     if (L.side) return L.sure ? startRun() : lost();
     L.step = 'ready'; L.run = false; say(''); $('#runBox').hidden = $('#calBox').hidden = true; if (!L.sure) return confirmHoop(); const b = $('#readyBox'), t = L.tier, W = 960, R = (L.rim[1][0] - L.rim[0][0]) * W, top = (L.rim[0][1] + L.rim[1][1]) / 2 * W / L.asp / R; b.hidden = false;
     const has = k => TIER[t].includes(k) || Duo.can(k);
-    const head = { full: ['Great spot. It tracks everything.', '位置很好，全部都測得到'], wing: ['Good spot. Everything but form.', '位置不錯，除了姿勢都測得到'], spots: ['This spot tracks makes and shot locations', '這個位置測得到命中和站位'], est: ['Makes are tracked. Shot spots are estimated.', '命中會實測，投籃點用推估'], basic: ['This spot only tracks makes and misses', '這個位置只測得到命中和沒進'] }[t];
+    const head = { full: ['Great spot. It tracks everything.', '位置很好，全部都測得到'], wing: ['Good spot. Everything but form.', '位置不錯，除了姿勢都測得到'], spots: ['Tracks makes, shot spots, moves and dribbles', '測得到命中、站位、動作和運球'], est: ['Makes are tracked. Shot spots are estimated.', '命中會實測，投籃點用推估'], basic: ['This spot tracks makes, misses and dribbles', '這個位置測得到命中、沒進和運球'] }[t];
     const warn = R < 14 ? _('The hoop is very small in frame, so some shots may be missed. Move closer or use the 1x lens.', '籃框在畫面裡太小，有些球可能追不到。請靠近一點，或用 1 倍鏡頭。') : top < 5 ? _('There’s little room above the hoop, so high shots may be missed. Tilt up or move back.', '籃框上方空間太少，高弧度的球可能會漏掉。請往上仰或往後退。') : '';
     b.innerHTML = `<h2>${Duo.on ? _('Two phones are ready', '兩台都準備好了') : _(...head)}</h2><ul class="can">${Object.entries(CAN).map(([k, n]) => `<li class="${has(k) ? 'y' : 'n'}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="${has(k) ? 'M4 10.5l4 4 8-9' : 'M5 5l10 10M15 5L5 15'}"/></svg>${_(...n)}${t === 'est' && k === 'spots' ? _(' (estimated)', '（推估）') : ''}<span class="vh">${has(k) ? _(': yes', '：可以') : _(': no', '：不行')}</span></li>`).join('')}</ul>${warn ? `<p class="warn">${warn}</p>` : ''}${t === 'basic' ? `<div class="est"><p>${_('Want shot spots anyway? They can be estimated from how near or far the ball looks and where you are relative to the hoop.', '還是想要投籃點嗎？可以用球看起來的遠近，和你相對籃框的位置來推估。')}</p><button id="rEst">${_('Estimate my spots', '推估投籃點')}</button></div>` : t === 'est' ? `<div class="est"><p>${_('Expect spots to be off by about half a metre to a metre. They get better after your first few shots.', '投籃點大約會差半公尺到一公尺，投幾球之後會更準。')}</p><div class="ctl"><button id="rEst">${_('Move camera spot', '改鏡頭位置')}</button><button id="rNo">${_('Don’t estimate', '不要推估')}</button></div></div>` : ''}${t === 'full' ? '' : `<p class="mut sm">${_('To track everything, set the camera at half court facing the hoop, with the whole paint and its lines in frame.', '想測到全部，請把鏡頭放在中線正對籃框，並拍到整個禁區和地上的線。')}</p>`}${L.src === 'camera' && Duo.on ? Duo.card() : ''}${L.src === 'demo' ? `<p class="mut sm">${_('This is a simulated gym. Tap Finish after a few shots.', '這是模擬畫面。看幾球後按「結束」。')}</p>` : ''}
     <button class="pri" id="rGo">${_('Start', '開始')}</button><div class="ctl"><button id="rRe">${_('Check again', '重新檢查')}</button><button id="rFix">${_('Adjust', '手動調整')}</button></div>${L.src === 'camera' && !Duo.on ? Duo.card() : ''}`;
@@ -213,7 +215,7 @@ const Live = (() => {
     L.det = new Vision.Detector(W, H); L.det.net = Store.cfg.net;
     L.tune = null; if (L.tier === 'est') L.det.estimate(L.rim.map(px), L.est, L.cam); else L.lane ? L.det.calibrate(L.rim.map(px), L.lane.map(px), COURTS[L.s.court]) : L.det.setRim(...L.rim.map(px));
     if (L.lane && !L.det.cam && L.acam) L.det.cam = L.acam; if (L.side && L.net != null) L.det.net = L.net;
-    L.det.web = L.web; if (!L.s.shots.length) L.s.view = { cx: +((L.rim[0][0] + L.rim[1][0]) / 2).toFixed(4), cy: +((L.rim[0][1] + L.rim[1][1]) / 2).toFixed(4), r: +(L.det.R / W).toFixed(5), a: +L.asp.toFixed(4) };
+    L.mv ? L.mv.bind(L.det) : L.mv = new Moves.Tracker(L.det); L.det.web = L.web; if (!L.s.shots.length) L.s.view = { cx: +((L.rim[0][0] + L.rim[1][0]) / 2).toFixed(4), cy: +((L.rim[0][1] + L.rim[1][1]) / 2).toFixed(4), r: +(L.det.R / W).toFixed(5), a: +L.asp.toFixed(4) };
     L.step = 'run'; L.began = true; $('#calBox').hidden = $('#readyBox').hidden = true; $('#runBox').hidden = false; $('#bCal').hidden = false; $('#bX').hidden = true; $('#bVoice').hidden = !CANVOICE; scoreUI();
     L.run = true; pause(false); L.ms_ = 0; L.n = 0;
     if (L.side) { $('#readyBox').hidden = $('#bX').hidden = false; return; }
@@ -252,7 +254,7 @@ const Live = (() => {
     if (!L.run || L.step !== 'run') return draw();
     const [w, hh] = size(); if (Math.abs(w / hh - L.asp) > .05) { L.trail = []; return begin(L.el); }
     if (L.src === 'file') pace(t); const a = performance.now(), W = L.pw, H = L.pc.height;
-    snap(); L.px.drawImage(L.el, 0, 0, W, H); const e = L.det.process(L.px.getImageData(0, 0, W, H).data, t);
+    snap(); L.px.drawImage(L.el, 0, 0, W, H); const px = L.px.getImageData(0, 0, W, H).data, e = L.det.process(px, t); if (!L.side && L.mv.see(px, t)) dribble();
     crop(t, w); const cost = performance.now() - a; L.ms_ += (cost - L.ms_) * .05; L.n++;
     if (L.n > 90 && L.ms_ > 26 && L.pw > 640 && L.src !== 'demo') { L.pw = 640; drift(); startRun(); return; } // 手機跑不動就降解析度
     if (L.det.moved && L.n > 30) { L.trail = []; return find(_('The camera moved. Re-aligning…', '鏡頭動到了，重新對準中…')); }
@@ -275,7 +277,7 @@ const Live = (() => {
   function drift() { const [x, y] = off(); for (const a of [L.rim, L.lane]) a?.forEach(p => { p[0] += x; p[1] += y; }); }
   // 留住最近 3 秒的人像小圖（最多兩個人），給骨架分析用
   function crop(t, w) {
-    if (!Pose.ready || L.tier !== 'full' || L.ring.length && t - L.ring.at(-1).t < .03) return;
+    if (!Pose.ready || !SPOT.test(L.tier) || L.ring.length && t - L.ring.at(-1).t < .03) return;
     const k = w / L.pw, pool = L.pool ||= [], { dx: ox, dy: oy } = L.det.lock || { dx: 0, dy: 0 };
     while (L.ring.length && (L.ring[0].t < t - 3.2 || L.ring[0].t > t)) pool.push(L.ring.shift());
     for (const p of [...(L.det.people.at(-1)?.p || [])].sort((a, b) => b.y1 - b.y0 - a.y1 + a.y0).slice(0, 2)) {
@@ -285,7 +287,7 @@ const Live = (() => {
     }
   }
   async function pose(e, shot) {
-    if (!Pose.ready || !e.box || L.tier !== 'full') return; const live = L, tall = e.box.y1 - e.box.y0, by = new Map();
+    const rim = shot.w > 3; if (!Pose.ready || !e.box || !(L.tier === 'full' || rim && SPOT.test(L.tier))) return; const live = L, tall = e.box.y1 - e.box.y0, by = new Map();
     for (const r of L.ring) { const d = Math.abs(r.fx - e.box.fx); if (r.t > e.t0 - 1.3 && r.t < e.t0 + .3 && d < tall * .4 && !(by.has(r.t) && by.get(r.t)[0] < d)) by.set(r.t, [d, r]); }
     const use = [...by.values()].map(q => q[1]); L.ring = L.ring.filter(r => !use.includes(r));
     const st = Math.max(1, Math.round(use.length / 22)), out = [], S = use.at(-1)?.s;
@@ -293,7 +295,8 @@ const Live = (() => {
       for (let i = 0; i < use.length; i += st) { const p = await Pose.points(use[i].cv); out.push({ t: use[i].t, p: p.map(q => [use[i].x + q[0] * use[i].s, use[i].y + q[1] * use[i].s, q[2]]) }); }
       const who = Store.cfg.players.find(p => p.id === live.s.player), m = Duo.form(shot, Pose.measure(out, e.t0, who?.hand !== 'l', S));
       const ppm = live.det.cam && e.pos && !e.guess && Vision.view(live.det.cam, live.det.w, live.det.h, e.pos[0], e.pos[1], 0)[2]; if (ppm && m.jumpPx != null && m.jumpPx / ppm < .8) shot.j = Math.round(m.jumpPx / ppm * 100);
-      if (m.release) shot.r = +m.release.toFixed(2); if (m.knee) shot.k = Math.round(m.knee); if (m.elbow) shot.e = Math.round(m.elbow);
+      if (rim) { const f = Moves.hand(out, e.t0, e.path[0], S); if (f != null) shot.f = f; } // 上籃和拋投看左右手，不看跳投姿勢
+      else if (m.release) shot.r = +m.release.toFixed(2); if (!rim && m.knee) shot.k = Math.round(m.knee); if (!rim && m.elbow) shot.e = Math.round(m.elbow);
       if (live.src !== 'demo' && Store.all[live.s.id]) Store.save(live.s);
       if (L === live && live.s.shots.at(-1) === shot) lastUI();
     } catch (x) { console.warn('pose', x); }
@@ -306,15 +309,21 @@ const Live = (() => {
     L.tune = null; for (const [t, p] of r.value) { const s = L.spots.get(t); if (s && p) [s.x, s.y] = p.map(v => +v.toFixed(2)); } if (!L.ending) keep();
   }
 
+  // ---- 運球 ----
+  const at = t => +(L.src === 'file' || L.recT == null ? t : t - L.recT).toFixed(2), SPOT = /^(full|wing|spots)$/; // 這些鏡頭位置測得到站位，才分得出動作
+  function dribble() { const b = L.mv.times.map(at); if (b.length === (L.s.b || []).length) return; L.s.b = b; $('#sD').textContent = Moves.drib(b.length); }
+  const worth = s => s.shots.length || s.b?.length > 4; // 只運球沒投籃也留著
+
   // ---- 記一球 ----
   function auto(e, t) {
     if (L.side) { L.trail = e.path; L.trailM = e.made ? 1 : 0; L.trailT = performance.now(); return Duo.sideShot(L, e); }
     const R = L.det.R, cx = L.det.cx, cy = L.det.cy, st = Math.max(1, Math.ceil(e.path.length / 45)), l = [];
     e.path.forEach((p, i) => { if (i % st === 0 || i === e.path.length - 1) l.push(Math.round((p.t - e.t0) * 100), Math.round((p.x - cx) / R * 100), Math.round((p.y - cy) / R * 100)); });
-    const s = { t: +(L.src === 'file' ? e.t0 : L.recT != null ? e.t0 - L.recT : e.t0).toFixed(2), m: e.made ? 1 : 0, c: +e.conf.toFixed(2), l };
+    const mv = L.mv.shot(e, SPOT.test(L.tier)); dribble();
+    const s = { t: at(e.t0), m: e.made ? 1 : 0, c: +e.conf.toFixed(2), l };
     const v = L.s.view, o = off(), d = [cx / L.det.w + o[0] - v.cx, cy / L.det.h + o[1] - v.cy]; if (Math.hypot(...d) > .002) s.o = d.map(n => +n.toFixed(4));
     if (e.pos) { s.x = +e.pos[0].toFixed(2); s.y = +e.pos[1].toFixed(2); if (e.guess) s.g = 1; }
-    if (e.arc && /full|wing/.test(L.tier)) { s.a = Math.round(e.arc); s.p = +e.peak.toFixed(2); } if (e.jump != null) s.j = Math.round(e.jump * 100); if (e.drift != null) s.d = Math.round(e.drift * 100); if (e.move != null) s.v = e.move ? 1 : 0;
+    if (e.arc && /full|wing/.test(L.tier)) { s.a = Math.round(e.arc); s.p = +e.peak.toFixed(2); } if (e.jump != null) s.j = Math.round(e.jump * 100); if (e.drift != null) s.d = Math.round(e.drift * 100); if (mv.w) s.w = mv.w; else if (e.move != null) s.v = e.move ? 1 : 0; if (mv.n != null) s.n = mv.n;
     L.trail = e.path; L.trailM = s.m; L.trailT = performance.now(); add(s); pose(e, s); Duo.shot(L, e, s);
     if (L.tier === 'est' && !L.cam) { (L.spots ||= new Map()).set(e.t0, s); if ([4, 8, 14, 24, 40].includes(L.det.seen.length)) L.tune = L.det.tune(); }
   }
@@ -325,14 +334,14 @@ const Live = (() => {
   function add(s) { L.s.shots.push(s); L.undo.push(() => L.s.shots.splice(L.s.shots.indexOf(s), 1)); beep(s.m); keep(); }
   function flip() { const s = L.s.shots.at(-1); if (!s) return; s.m ^= 1; s.c = 1; L.trailM = s.m; L.undo.push(() => { s.m ^= 1; }); beep(s.m); keep(); }
   function undo() { L.undo.pop()?.(); keep(); }
-  function keep() { L.s.secs = Math.round(L.secs); if (L.src !== 'demo' && L.s.shots.length) Store.save(L.s); else if (L.src !== 'demo' && Store.all[L.s.id]) Store.remove(L.s.id); scoreUI(); }
+  function keep() { L.s.secs = Math.round(L.secs); if (L.src !== 'demo' && worth(L.s)) Store.save(L.s); else if (L.src !== 'demo' && Store.all[L.s.id]) Store.remove(L.s.id); scoreUI(); }
   function scoreUI() {
     Duo.score(L);
     const a = L.s.shots, m = a.reduce((x, s) => x + s.m, 0); $('#sN').textContent = `${m}/${a.length}`; $('#sP').textContent = pct(m, a.length); $('#bUndo').disabled = !L.undo.length; $('#bPick').hidden = L.src !== 'file' || a.length > 0; lastUI(); if (L.src === 'manual') court();
   }
   function lastUI() {
     const s = L.s.shots.at(-1), e = $('#last'); if (!s) { e.innerHTML = `<span class="mut">${_('Waiting for your first shot', '等你的第一球')}</span>`; return; }
-    const d = [areaName(COURTS[L.s.court], s), s.a && _(`Arc ${s.a}°`, `入射角 ${s.a}°`), s.r && _(`Release ${s.r}s`, `出手 ${s.r} 秒`)].filter(Boolean);
+    const c = COURTS[L.s.court], d = [Moves.title(c, s) || areaName(c, s), s.n > 0 && Moves.drib(s.n), s.a && _(`Arc ${s.a}°`, `入射角 ${s.a}°`), s.r && _(`Release ${s.r}s`, `出手 ${s.r} 秒`)].filter(Boolean);
     e.innerHTML = `<span class="tag ${s.m ? 'i' : 'o'}">${mm(s.m)}</span>${s.c < .6 ? `<span class="tag q">${_('Not sure', '不確定')}</span>` : ''}<span>${h(d.join('　'))}</span><button id="bFlip">${_('Change to ' + (s.m ? 'miss' : 'make'), '改成' + (s.m ? '沒進' : '命中'))}</button>`; $('#bFlip').onclick = flip;
   }
 
@@ -398,7 +407,7 @@ const Live = (() => {
 
   async function finish() {
     if (!L || L.ending) return; L.ending = true; L.run = false; const l = L, s = l.s; s.secs = Math.max(1, Math.round(l.secs));
-    if (!s.shots.length) { await stopRec(); Clips.remove(s.id); close(); return toast(_('No shots were recorded, so nothing was saved.', '這次沒有記到投籃，所以沒有儲存。')); }
+    if (l.mv) dribble(); if (!worth(s)) { await stopRec(); Clips.remove(s.id); close(); return toast(_('No shots were recorded, so nothing was saved.', '這次沒有記到投籃，所以沒有儲存。')); }
     say(_('Saving…', '儲存中…')); await stopRec(); await Promise.all(l.saves || []);
     if (l.tier === 'est' && !l.cam && l.det?.seen.length > 2) for (l.tune = l.det.tune(); l.tune;) { tuneSome(30); await new Promise(r => setTimeout(r)); }
     if (l.src === 'file') await Clips.add(s.id, 0, l.file).catch(() => toast(_('The video is too big for this device to keep. Your stats are saved.', '影片太大，這台裝置存不下。數據已經存好了。')));

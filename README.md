@@ -1,6 +1,6 @@
 # hothand
 
-Basketball shot tracker that runs in the browser. Point your phone at the hoop and it counts makes and misses, draws the ball path, and builds a shot map and heat zones.
+Basketball shot tracker that runs in the browser. Point your phone at the hoop and it counts makes and misses, draws the ball path, and builds a shot map and heat zones. It also counts dribbles and labels each shot: spot-up, on the move, pull-up, layup or floater.
 
 - No account. Stats and videos stay in your browser. Use **Me > Export backup** to move stats to another device.
 - Live camera needs HTTPS and works best in Safari or Chrome on a phone. You can also import a video.
