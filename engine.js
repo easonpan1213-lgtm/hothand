@@ -4,7 +4,7 @@
 const Engine = (() => {
   class Core {
     init(m) {
-      const d = this.det = new Vision.Detector(m.W, m.H); d.net = m.net; this.m = m; this.tune = null; this.cut = -9;
+      const d = this.det = new Vision.Detector(m.W, m.H); d.net = m.net; this.m = m; this.tune = null; this.cut = -9; this.whys ||= []; // 重新對準時，還沒算完的繼續算
       if (m.tier === 'est') d.estimate(m.rim, m.est, m.cam); else m.lane ? d.calibrate(m.rim, m.lane, m.court) : d.setRim(...m.rim);
       if (m.lane && !d.cam && m.acam) d.cam = m.acam; d.web = m.web;
       this.mv && !m.fresh ? this.mv.bind(d) : this.mv = new Moves.Tracker(d); this.beats = null;
@@ -15,24 +15,31 @@ const Engine = (() => {
       const a = performance.now(), d = this.det, m = this.m, e = d.process(px, t), hit = !m.side && this.mv.see(px, t), o = { t, id: m.id, moved: d.moved };
       if (e?.type === 'shot') o.shot = this.pack(e); if (hit || o.shot) o.beats = this.mv.times;
       if (this.pose && m.men) o.men = this.people(px, t);
-      if (this.tune) o.spots = this.step(4);
+      if (this.tune) o.spots = this.step(4); if (this.whys.length) o.why = this.reason(6);
       const p = d.shot?.path || d.flight(d.lastT); if (p) o.path = p.map(q => ({ x: q.x, y: q.y }));
       return Object.assign(o, this.state(), { ms: performance.now() - a });
     }
     state() { const d = this.det, { dx, dy } = d.lock || { dx: 0, dy: 0 }; return { R: d.R, cx: d.cx, cy: d.cy, cam: d.cam || null, lock: { dx, dy }, base: d.base.slice(), busy: !!d.shot }; }
     pack(e) {
       const { det, m } = this, mv = m.side ? null : this.mv.shot(e, m.place); if (m.tier === 'est' && !m.cam && [4, 8, 14, 24, 40].includes(det.seen.length)) this.tune = det.tune();
+      if (!e.made && det.cam && !m.side && m.tier !== 'est' && self.Miss) this.whys.push({ t0: e.t0, g: Miss.scan(e, { cam: det.cam, w: det.w, h: det.h, R: det.R, cx: det.cx, cy: det.cy }) });
       return { ...e, path: e.path.map(({ x, y, t, d }) => ({ x, y, t, d })), mv: mv && { n: mv.n, w: mv.w } };
     }
     // 推估站位的修正分段做，不擋住後面的影格
     step(ms) { const a = performance.now(); let r; do r = this.tune.next(); while (!r.done && performance.now() - a < ms); if (r.done) { this.tune = null; return r.value; } }
+    // 沒進的原因也分段算。算不出來或出錯都不能影響記錄
+    reason(ms) {
+      const a = performance.now(), out = []; let q;
+      while ((q = this.whys[0]) && performance.now() - a < ms) try { const r = q.g.next(); if (r.done) { this.whys.shift(); if (r.value) out.push([q.t0, r.value.k]); } } catch (e) { console.warn('miss', e); this.whys.shift(); }
+      return out.length ? out : undefined;
+    }
     // 出手附近的人像小圖（最多兩個人），從正在分析的這一格裁，位置才對得上
     people(px, t) {
       if (t - this.cut < .025 && t > this.cut) return; this.cut = t; const { det: d } = this, { dx, dy } = d.lock || { dx: 0, dy: 0 }, [bx, by] = d.base;
       return [...(d.people.at(-1)?.p || [])].sort((a, b) => b.y1 - b.y0 - a.y1 + a.y0).slice(0, 2).map(p => { const s = (p.y1 - p.y0) * 1.5, x = p.fx - s / 2, y = p.y1 - s * .9; return { t, fx: p.fx - bx, s, x: x - bx, y: y - by, cv: crop(px, d.w, d.h, x + dx, y + dy, s) }; });
     }
     // 結束：最後一球還在空中就用已經看到的下結論
-    end() { const { det: d, m } = this, e = m.side ? null : d.flush(), o = { t: d.lastT, id: m.id, shot: e && this.pack(e), ...this.state() }; o.beats = this.mv.times; if (m.tier === 'est' && !m.cam && d.seen.length > 2) { this.tune = d.tune(); o.spots = this.step(1e9); } return o; }
+    end() { const { det: d, m } = this, e = m.side ? null : d.flush(), o = { t: d.lastT, id: m.id, shot: e && this.pack(e), ...this.state() }; o.beats = this.mv.times; if (m.tier === 'est' && !m.cam && d.seen.length > 2) { this.tune = d.tune(); o.spots = this.step(1e9); } o.why = this.reason(3000); return o; }
   }
   const N = 192;
   // 雙線性縮放成 192×192，超出畫面的地方留黑
@@ -90,7 +97,7 @@ const Engine = (() => {
   // ---- Worker 這邊 ----
   function serve() {
     if (self.name === 'scan') {
-      importScripts('vision.js', 'moves.js'); const core = new Core();
+      importScripts('vision.js', 'moves.js'); try { importScripts('miss.js'); } catch (e) { console.warn('miss', e); } const core = new Core();
       const on = ({ data: d }) => {
         if (d.k === 'init') core.init(d.m); else if (d.k === 'set') core.set(d.m); else if (d.k === 'end') self.postMessage({ k: 'end', o: core.det ? core.end() : null });
         else { const o = core.frame(new Uint8ClampedArray(d.b), d.t); o.ms = Math.max(o.ms, d.ms); self.postMessage({ k: 'got', o }, bufs(o)); }

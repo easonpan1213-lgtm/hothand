@@ -312,7 +312,7 @@ const Live = (() => {
   function got(o) {
     if (o.id !== L.run_ || L.step !== 'run') return; const t = o.t; L.n++; if (o.ms) L.ms_ += (o.ms - L.ms_) * .05; upd(o);
     for (const r of o.men || []) L.ring.push(r); while (L.ring.length && (L.ring[0].t < t - 3.2 || L.ring[0].t > t)) L.ring.shift();
-    if (o.beats) dribble(o.beats); if (o.shot) auto(o.shot, t); if (o.spots) spots(o.spots); if (L.ending) return;
+    if (o.beats) dribble(o.beats); if (o.shot) auto(o.shot, t); if (o.spots) spots(o.spots); if (o.why) why(o.why); if (L.ending) return;
     if (o.moved && L.n > 30) { L.trail = []; if (L.src === 'file') $('#vid').currentTime = t; return find(_('The camera moved. Re-aligning…', '鏡頭動到了，重新對準中…')); }
     L.late = L.eng.wait > 6 ? (L.late || 0) + 1 : 0; // 一直追不上才算慢，偶爾忙一下排隊就好
     if (L.n > 90 && (L.eng.bg && L.src !== 'file' ? L.late > 45 : L.ms_ > (L.eng.bg ? 70 : 26)) && L.pw > 640 && L.src !== 'demo' && !o.busy) { L.pw = 640; drift(); return startRun(); } // 手機跑不動就降解析度
@@ -355,6 +355,9 @@ const Live = (() => {
   // ---- 推估站位：投了幾球之後修正鏡頭位置，前面的球一起更新 ----
   function spots(v) { for (const [t, p] of v) { const s = L.spots?.get(t); if (s && p) [s.x, s.y] = p.map(v => +v.toFixed(2)); } if (!L.ending) keep(); }
 
+  // 沒進的原因晚一點才算好，補到那一球上
+  function why(v) { for (const [t, k] of v) { const s = L.misses?.get(t); if (s) { s.i = k; L.misses.delete(t); if (!L.ending && L.s.shots.at(-1) === s) lastUI(); } } if (!L.ending) keep(); }
+
   // ---- 運球 ----
   const at = t => +(L.src === 'file' || L.recT == null ? t : t - L.recT).toFixed(2), SPOT = /^(full|wing|spots)$/; // 這些鏡頭位置測得到站位，才分得出動作
   function dribble(times) { const b = times.map(at); if (b.length === (L.s.b || []).length) return; L.s.b = b; $('#sD').textContent = Moves.drib(b.length); }
@@ -371,6 +374,7 @@ const Live = (() => {
     if (e.pos) { s.x = +e.pos[0].toFixed(2); s.y = +e.pos[1].toFixed(2); if (e.guess) s.g = 1; }
     if (e.arc && /full|wing/.test(L.tier)) { s.a = Math.round(e.arc); s.p = +e.peak.toFixed(2); } if (e.jump != null) s.j = Math.round(e.jump * 100); if (e.drift != null) s.d = Math.round(e.drift * 100); if (mv.w) s.w = mv.w; else if (e.move != null) s.v = e.move ? 1 : 0; if (mv.n != null) s.n = mv.n;
     L.trail = e.path; L.trailB = e.base; L.trailM = s.m; L.trailT = performance.now(); add(s); pose(e, s); Duo.shot(L, e, s);
+    if (!s.m) (L.misses ||= new Map()).set(e.t0, s);
     if (L.tier === 'est' && !L.cam) { (L.spots ||= new Map()).set(e.t0, s); }
   }
   function manual(m) {
@@ -387,7 +391,7 @@ const Live = (() => {
   }
   function lastUI() {
     const s = L.s.shots.at(-1), e = $('#last'); if (!s) { e.innerHTML = `<span class="mut">${_('Waiting for your first shot', '等你的第一球')}</span>`; return; }
-    const c = COURTS[L.s.court], d = [Moves.title(c, s) || areaName(c, s), s.n > 0 && Moves.drib(s.n), s.a && _(`Arc ${s.a}°`, `入射角 ${s.a}°`), s.r && _(`Release ${s.r}s`, `出手 ${s.r} 秒`)].filter(Boolean);
+    const c = COURTS[L.s.court], d = [Moves.title(c, s) || areaName(c, s), !s.m && Miss.title(s.i), s.n > 0 && Moves.drib(s.n), s.a && _(`Arc ${s.a}°`, `入射角 ${s.a}°`), s.r && _(`Release ${s.r}s`, `出手 ${s.r} 秒`)].filter(Boolean);
     e.innerHTML = `<span class="tag ${s.m ? 'i' : 'o'}">${mm(s.m)}</span>${s.c < .6 ? `<span class="tag q">${_('Not sure', '不確定')}</span>` : ''}<span>${h(d.join('　'))}</span><button id="bFlip">${_('Change to ' + (s.m ? 'miss' : 'make'), '改成' + (s.m ? '沒進' : '命中'))}</button>`; $('#bFlip').onclick = flip;
   }
 
@@ -454,7 +458,7 @@ const Live = (() => {
 
   async function finish() {
     if (!L || L.ending) return; L.ending = true; L.run = false; const l = L, s = l.s; s.secs = Math.max(1, Math.round(l.secs));
-if (l.eng && l.step === 'run') { say(_('Finishing up…', '正在看完最後幾格…')); const o = await l.eng.end(); if (L !== l) return; if (o) { if (o.id === l.run_) upd(o); if (o.beats) dribble(o.beats); if (o.shot) auto(o.shot, o.t); if (o.spots) spots(o.spots); } } // 等排隊的影格看完；最後一球剛投完影片就結束也會判斷
+if (l.eng && l.step === 'run') { say(_('Finishing up…', '正在看完最後幾格…')); const o = await l.eng.end(); if (L !== l) return; if (o) { if (o.id === l.run_) upd(o); if (o.beats) dribble(o.beats); if (o.shot) auto(o.shot, o.t); if (o.spots) spots(o.spots); if (o.why) why(o.why); } } // 等排隊的影格看完；最後一球剛投完影片就結束也會判斷
     if (!worth(s)) { await stopRec(); Clips.remove(s.id); close(); return toast(l.old ? _('Still no shots found. Your video is still saved.', '還是沒有找到投籃。影片還在，沒有被刪掉。') : _('No shots were recorded, so nothing was saved.', '這次沒有記到投籃，所以沒有儲存。')); }
     say(_('Saving…', '儲存中…')); await stopRec(); await Promise.all(l.saves || []);
     if (l.src === 'file') await Clips.add(s.id, 0, l.file).catch(() => toast(_('The video is too big for this device to keep. Your stats are saved.', '影片太大，這台裝置存不下。數據已經存好了。')));

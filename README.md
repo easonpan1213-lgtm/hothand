@@ -2,6 +2,7 @@
 
 Basketball shot tracker that runs in the browser. Point your phone at the hoop and it counts makes and misses, draws the ball path, and builds a shot map and heat zones. It also counts dribbles and labels each shot: spot-up, on the move, pull-up, layup or floater.
 
+- For shots that miss, it works out whether the ball was short, long, left or right (`miss.js`), and shows the habit across a workout. When the video doesn't settle it, the shot is marked not sure.
 - No account. Stats and videos stay in your browser. Use **Me > Export backup** to move stats to another device.
 - Live camera needs HTTPS and works best in Safari or Chrome on a phone. You can also import a video.
 - **Two phones (optional).** After the first phone finds the hoop, tap *Add a second phone*, scan its code with the second phone, then show the second phone's code to the first. They connect directly over the same Wi-Fi or hotspot. Only numbers are sent, never video, and no server is involved. The second phone double-checks makes and measures form from the side.
