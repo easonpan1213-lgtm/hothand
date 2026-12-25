@@ -179,8 +179,8 @@ const Duo = (() => {
     if (!S || S.idle || !N?.on || !Pose.ready || L.step === 'join') return; const v = L.el, w = v.videoWidth, hh = v.videoHeight; if (!w) return;
     const cut = (r, b) => { const c = r.cv.getContext('2d', { willReadFrequently: true }); c.fillStyle = '#000'; c.fillRect(0, 0, 192, 192); c.drawImage(v, b.x, b.y, b.s, b.s, 0, 0, 192, 192); return r; }, blank = () => ({ cv: Object.assign(document.createElement('canvas'), { width: 192, height: 192 }) });
     while (S.ring.length && (S.ring[0].t < t - 5 || S.ring[0].t > t)) S.pool.push(S.ring.shift());
-    if (S.box && !S.lock && (!S.ring.length || t - S.ring.at(-1).t >= .028)) S.ring.push(Object.assign(cut(S.pool.pop() || blank(), S.box), S.box, { t }));
-    if (S.busy || S.lock || t - S.last < .2) return; S.busy = true; S.last = t;
+    if (S.box && (!S.ring.length || t - S.ring.at(-1).t >= .028)) S.ring.push(Object.assign(cut(S.pool.pop() || blank(), S.box), S.box, { t }));
+    if (S.busy || t - S.last < .2) return; S.busy = true; S.last = t;
     const m = Math.min(w, hh), n = Math.max(1, Math.ceil((Math.max(w, hh) / m - 1) / .4) + 1), i = S.k++ % n, o = n > 1 ? (Math.max(w, hh) - m) * i / (n - 1) : 0, b = S.box || { x: w > hh ? o : 0, y: w > hh ? 0 : o, s: m };
     Pose.points(cut(S.probe ||= blank(), b).cv).then(p => { const q = around(p, b); if (q) { S.box = q; S.miss = 0; S.seen = now(); } else if (S.box && ++S.miss > 4) S.box = null; }).catch(e => console.warn('follow', e)).finally(() => S.busy = false);
   }
@@ -190,9 +190,9 @@ const Duo = (() => {
     const s = tall * b.s * 1.6; return { x: b.x + (x0 + x1) / 2 * b.s - s / 2, y: b.y + (y0 + y1) / 2 * b.s - s * .52, s };
   }
   async function measure(m) {
-    if (!S || !Pose.ready || S.lock) return; S.lock = true; const use = S.ring.filter(r => r.t > m.t0 - 1.3 && r.t < m.t0 + .3), st = Math.max(1, Math.round(use.length / 26)), out = [];
+    if (!S || !Pose.ready || S.lock) return; S.lock = true; const own = S, use = S.ring.filter(r => r.t > m.t0 - 1.3 && r.t < m.t0 + .3); S.ring = S.ring.filter(r => !use.includes(r)); const st = Math.max(1, Math.round(use.length / 26)), out = [];
     try { for (let i = 0; i < use.length; i += st) { const r = use[i], p = await Pose.points(r.cv); out.push({ t: r.t, p: p.map(q => [r.x + q[0] * r.s, r.y + q[1] * r.s, q[2]]) }); } const f = angles(out, m.t0, m.hand !== 'l', use.at(-1)?.s || 1); if (f) send({ k: 'form', id: m.id, ...f }); } catch (e) { console.warn('form', e); }
-    if (S) S.lock = false;
+    own.pool.push(...use); own.lock = false;
   }
   // 真的從側面看時，膝蓋和手肘的角度可以直接量；不是側面就退回從背後推估的算法
   function angles(fr, t0, right, scale) {
@@ -211,5 +211,5 @@ const Duo = (() => {
   function tick(L, t) { if (L.side) follow(L, t); else if (N?.on) late(L); }
   function end(L) { if (L.side) { drop(); S = null; } else { run(false); if (N && !N.on) drop(); wait = []; } }
   const line = s => s.duo ? `<p class="mut sm" style="margin-top:10px">${_(`Two phones. The second one checked ${s.duo.n} shot${s.duo.n === 1 ? '' : 's'}, corrected ${s.duo.f} and added ${s.duo.a} the first one missed.`, `雙裝置拍攝：第二台確認了 ${s.duo.n} 球，修正 ${s.duo.f} 球，補上第一台漏掉的 ${s.duo.a} 球。`)}</p>` : '';
-  return { pair, invite, joining, join, card, can, changed, run, shot, sideShot, form, tick, score, end, line, pack, unpack, vote, arc3, packShot, angles, get on() { return !!N?.on; }, get net() { return N; } };
+  return { pair, invite, joining, join, card, can, changed, run, shot, sideShot, form, tick, score, end, line, pack, unpack, vote, arc3, packShot, angles, get on() { return !!N?.on; }, get net() { return N; }, get view() { return S; } };
 })();
