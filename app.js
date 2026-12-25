@@ -1,0 +1,193 @@
+let toastT; function toast(t) { const e = $('#toast'); e.textContent = t; e.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => e.hidden = true, 6000); }
+{
+const V = $('#view'), day = 864e5, ui = { range: 30, player: 'all', drill: 'all', metric: 'p', sort: 'n', q: '', logQ: '' };
+const count = a => a.reduce((o, s) => { o.n += s.shots.length; o.m += s.shots.reduce((x, q) => x + q.m, 0); o.t += s.secs; return o; }, { m: 0, n: 0, t: 0 });
+const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null, vals = (a, k) => a.map(s => s[k]).filter(v => v != null);
+const dkey = t => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+const loc = () => _('en-US', 'zh-TW'), md = d => _(d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), `${d.getMonth() + 1}/${d.getDate()}`);
+const when = t => { const n = Math.round((dkey(Date.now()) - dkey(t)) / day), d = new Date(t); return (n === 0 ? _('Today', '今天') : n === 1 ? _('Yesterday', '昨天') : md(d)) + ' ' + d.toLocaleTimeString(loc(), { hour: '2-digit', minute: '2-digit', hour12: false }); };
+const dur = s => s < 60 ? _(`${Math.round(s)} sec`, `${Math.round(s)} 秒`) : s < 3600 ? _(`${Math.round(s / 60)} min`, `${Math.round(s / 60)} 分鐘`) : _(`${Math.floor(s / 3600)} h ${Math.round(s % 3600 / 60)} min`, `${Math.floor(s / 3600)} 小時 ${Math.round(s % 3600 / 60)} 分`);
+const shotsN = n => _(`${n} shot${n === 1 ? '' : 's'}`, `${n} 球`), plab = p => p.name === '我' || p.name === 'Me' ? _('Me', '我') : p.name;
+const pname = id => { const p = Store.cfg.players.find(p => p.id === id); return p ? plab(p) : _('Removed player', '已移除的球員'); };
+const DC = { mix: 1, ft: 2, '3pt': 3, mid: 4, rim: 5 }, dcol = d => `var(--c${DC[d] || 6})`, drills = () => [...Object.keys(DRILLS), ...Store.cfg.custom];
+const opt = (a, v) => a.map(([k, n]) => `<option value="${h(k)}" ${k === v ? 'selected' : ''}>${h(n)}</option>`).join('');
+const seg = (id, a, v) => `<div class="seg" id="${id}" role="group">${a.map(([k, n]) => `<button data-v="${k}" aria-pressed="${k === v}">${n}</button>`).join('')}</div>`;
+const onSeg = (id, f) => $('#' + id)?.addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) f(b.dataset.v); });
+const langSeg = () => `<div class="lang" id="lang" role="group" aria-label="Language"><button data-v="en" aria-pressed="${_(true, false)}">EN</button><button data-v="zh" aria-pressed="${_(false, true)}" lang="zh-Hant">中文</button></div>`;
+const onLang = () => onSeg('lang', v => { Store.cfg.lang = v; Store.saveCfg(); route(); });
+const S3 = (m, n) => `<div><b class="num">${m}</b>${_('Makes', '命中')}</div><div><b class="num">${n}</b>${_('Attempts', '出手')}</div><div><b class="num">${pct(m, n)}</b>${_('Accuracy', '命中率')}</div>`;
+// 同一段練習同時產生兩張圖
+const courts = (shots, court) => `<div class="two"><figure class="card"><h2>${_('Shot map', '投籃點')}</h2>${courtSVG(shots, { mode: 'dot', court, label: _('Shot map', '投籃點') })}<div class="key"><span><i style="background:#ff6b30;border-radius:50%"></i>${_('Make', '命中')}</span><span>✕ ${_('Miss', '沒進')}</span></div></figure><figure class="card"><h2>${_('Heat zones', '熱區')}</h2>${courtSVG(shots, { mode: 'zone', court, label: _('Heat zones', '熱區') })}<div class="key"><span><i style="background:var(--hot)"></i>${_('Hot', '手感熱')}</span><span><i style="background:var(--avg)"></i>${_('Average', '普通')}</span><span><i style="background:var(--cold)"></i>${_('Cold', '待加強')}</span></div></figure></div>`;
+const sessRow = s => { const c = count([s]); return `<a class="row" href="#${h(s.id)}"><div><p><b>${h(dname(s.drill))}</b></p><small class="mut">${h([when(s.start), pname(s.player), dur(s.secs), s.place, ...(s.tags || [])].filter(Boolean).join(' · '))}</small></div><div><span class="num">${pct(c.m, c.n)}</span><small class="mut" style="text-align:right">${c.m}/${c.n}</small></div></a>`; };
+// 按兩下才刪除
+const sure = (b, t, f) => b.onclick = () => { if (b.dataset.s) return f(); b.dataset.s = 1; const o = b.textContent; b.textContent = t; setTimeout(() => { delete b.dataset.s; b.textContent = o; }, 3500); };
+const again = () => _('Tap again to confirm', '再按一次確認');
+const guideCard = () => `<h2>${_('Where you put the camera decides what it can track', '鏡頭放哪裡，決定測得到什麼')}</h2>${guideHTML()}`;
+
+// 第一次開始前先看鏡頭位置說明；之後直接開鏡頭，由鏡頭自己檢查
+function start() {
+  if (Store.cfg.guided) return Live.camera();
+  const d = $('#dlg'); d.innerHTML = `${guideCard()}<div class="acts"><button class="pri" id="g1">${_('Open camera', '開啟鏡頭')}</button><button id="g2">${_('Close', '關閉')}</button></div>`;
+  $('#g1').onclick = () => { Store.cfg.guided = true; Store.saveCfg(); d.close(); Live.camera(); }; $('#g2').onclick = () => d.close(); d.showModal(); d.scrollTop = 0;
+}
+
+async function backup() {
+  const n = Store.list().length; if (!n) return toast(_('No workouts to export yet.', '還沒有練習可以匯出。'));
+  const data = new Blob([Store.dump()], { type: 'application/json' }), filename = `hothand-${new Date().toLocaleDateString("sv")}.json`;
+  if (self.claude?.use) {
+    const d = await claude.use('downloads'); if (!d) return toast(_('Saving files isn’t available here. Open the page in a browser and try again.', '這裡不能儲存檔案，請用瀏覽器開啟後再試。'));
+    try { await d.save({ filename, data }); } catch (e) { console.warn('save', e?.code || e); return toast(_('The backup wasn’t saved.', '備份沒有儲存。')); }
+  } else { const a = document.createElement('a'); a.href = URL.createObjectURL(data); a.download = filename; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+  toast(_(`${n} workout${n > 1 ? 's' : ''} exported. Videos aren’t included.`, `已匯出 ${n} 次練習，不包含錄影。`));
+}
+async function restore(f) {
+  try { if (f.size > 5e7) throw new Error('size'); const n = Store.restore(await f.text()); route(); toast(n ? _(`${n} workout${n > 1 ? 's' : ''} imported.`, `已匯入 ${n} 次練習。`) : _('Nothing new in this backup.', '這份備份裡沒有新的練習。')); }
+  catch (e) { console.warn('import', e); toast(e.message === 'full' ? _('This browser is out of space.', '這個瀏覽器的空間不夠。') : _('This isn’t a hothand backup file.', '這不是 hothand 的備份檔。')); }
+}
+
+const views = {
+  home() {
+    const all = Store.list(), today = all.filter(s => dkey(s.start) === dkey(Date.now())), T = count(today), use = today.length ? today : all.filter(s => s.start > Date.now() - 30 * day), U = count(use);
+    const by = {}; for (const s of all) if (s.start > Date.now() - 30 * day) by[s.drill] = (by[s.drill] || 0) + s.secs;
+    const D = {}; for (const s of today) D[s.drill] = (D[s.drill] || 0) + s.shots.length;
+    const bars = Object.entries(by).sort((a, b) => b[1] - a[1]), mx = Math.max(...bars.map(b => b[1]), 1);
+    V.innerHTML = `<div class="hero">${heroSVG()}<span class="logo">hothand</span>${langSeg()}<div class="x"><div class="in"><h1>${today.length ? _(`${T.m} makes today`, `今天投進 ${T.m} 球`) : _('Set up your phone and shoot', '架好手機，開始投就好')}</h1><p>${today.length ? _(`${pct(T.m, T.n)} on ${T.n} shots in ${dur(T.t)}.`, `出手 ${T.n} 球，命中率 ${pct(T.m, T.n)}，練了 ${dur(T.t)}。`) : _('hothand finds the hoop, follows the ball and counts your makes.', 'hothand 會自己找到籃框、追蹤球，並記下每一球有沒有進。')}</p><div class="acts"><button class="pri big" id="go">${_('Start practice', '開始練習')}</button></div></div></div></div>
+    ${U.n ? `<div class="band"><div class="in"><section><h2 style="margin-bottom:14px">${today.length ? _('Today', '今天') : _('Last 30 days', '最近 30 天')}</h2><div class="stats" style="margin-bottom:26px">${S3(U.m, U.n)}</div>${courts(use.flatMap(s => s.shots), use[0].court)}</section>
+    <div class="two"><section class="sec"><h2>${_('Recent practice', '最近練習')}</h2>${all.slice(0, 5).map(sessRow).join('')}<div class="acts"><button id="gl">${_('All workouts', '全部紀錄')}</button></div></section>
+    <div><section class="sec"><h2>${_('Time per drill, last 30 days', '各項目練習時間（30 天）')}</h2>${bars.map(([d, v]) => `<div class="bar"><div><b>${h(dname(d))}</b><span>${dur(v)}</span></div><u><i style="width:${v / mx * 100}%;background:${dcol(d)}"></i></u></div>`).join('')}</section>
+    ${Object.keys(D).length > 1 ? `<section class="sec"><h2>${_('Today’s attempts by drill', '今天的出手分配')}</h2><div class="hd card" style="gap:22px"><div style="flex:0 0 190px">${donutSVG(Object.entries(D).map(([d, v]) => ({ name: dname(d), v, c: dcol(d) })))}</div><div style="flex:1 1 150px">${Object.entries(D).map(([d, v]) => `<p><i style="display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:8px;background:${dcol(d)}"></i>${h(dname(d))} · ${v} (${pct(v, T.n)})</p>`).join('')}</div></div></section>` : ''}</div></div></div></div>`
+      : `<div class="band"><div class="in"><section class="card">${guideCard()}</section></div></div>`}`;
+    $('#go').onclick = start; onLang(); if ($('#gl')) $('#gl').onclick = () => location.hash = 'log';
+  },
+
+  log() {
+    const f = () => { const q = ui.logQ.trim().toLowerCase(), a = Store.list().filter(s => !q || [dname(s.drill), pname(s.player), s.place, s.note, ...(s.tags || [])].join(' ').toLowerCase().includes(q)); let m = ''; return a.slice(0, 200).map(s => { const k = new Date(s.start).toLocaleDateString(loc(), { year: 'numeric', month: 'long' }), t = k !== m ? `<h2 style="margin:26px 0 4px">${m = k}</h2>` : ''; return t + sessRow(s); }).join('') || `<p class="mut" style="padding:24px 0">${q ? _('Nothing matches that search.', '找不到符合的紀錄。') : _('No workouts yet. Your first one will show up here.', '還沒有紀錄。投完第一次後會出現在這裡。')}</p>`; };
+    V.innerHTML = `<div class="band"><div class="in"><h1>${_('Workouts', '紀錄')}</h1><label style="margin-top:18px">${_('Search drill, player, place or tag', '搜尋項目、球員、場地或標籤')}<input id="lq" type="search" value="${h(ui.logQ)}"></label><div id="ll">${f()}</div></div></div>`;
+    $('#lq').oninput = e => { ui.logQ = e.target.value; $('#ll').innerHTML = f(); };
+  },
+
+  progress() {
+    const c = Store.cfg, since = ui.range === 'all' ? 0 : dkey(Date.now()) - (ui.range - 1) * day;
+    const base = Store.list().filter(s => s.start >= since && (ui.player === 'all' || s.player === ui.player)), a = base.filter(s => ui.drill === 'all' || s.drill === ui.drill), T = count(a), shots = a.flatMap(s => s.shots);
+    const days = {}; for (const s of a) (days[dkey(s.start)] ||= []).push(...s.shots);
+    const M = { p: [_('Accuracy', '命中率'), '%', q => mean(q.map(s => s.m)) * 100, 0], a: [_('Arc', '入射角'), '°', q => mean(vals(q, 'a')), 0], r: [_('Release', '出手時間'), _(' s', ' 秒'), q => mean(vals(q, 'r')), 2], j: [_('Jump', '起跳'), _(' cm', ' 公分'), q => mean(vals(q, 'j')), 0] }, [, un, fn, fx] = M[ui.metric];
+    const pts = Object.keys(days).map(Number).sort((x, y) => x - y).map(d => { const v = fn(days[d]), x = md(new Date(d)); return { v, x, tip: v == null ? '' : `${x} · ${v.toFixed(fx)}${un} · ${shotsN(days[d].length)}` }; }).filter(p => p.v != null);
+    const grp = {}; for (const s of base) { const g = grp[s.drill] ||= { d: s.drill, n: 0, m: 0, t: 0, k: 0, last: 0 }, q = count([s]); g.n += q.n; g.m += q.m; g.t += s.secs; g.k++; g.last = Math.max(g.last, s.start); }
+    const list = () => Object.values(grp).filter(g => dname(g.d).toLowerCase().includes(ui.q.trim().toLowerCase())).sort((x, y) => ({ n: y.n - x.n, p: y.m / y.n - x.m / x.n, t: y.t - x.t, l: y.last - x.last })[ui.sort]).map(g => `<button class="row" data-d="${h(g.d)}"><div><p><b>${h(dname(g.d))}</b></p><small class="mut">${_(`${g.m} makes · ${g.n - g.m} misses · ${g.k} workout${g.k > 1 ? 's' : ''} · ${dur(g.t)}`, `命中 ${g.m} · 沒進 ${g.n - g.m} · ${g.k} 次練習 · ${dur(g.t)}`)}</small></div><span class="num">${pct(g.m, g.n)}</span></button>`).join('') || `<p class="mut">${_('No drills match.', '沒有符合的項目。')}</p>`;
+    const rank = c.players.map(p => ({ p, ...count(Store.list().filter(s => s.start >= since && s.player === p.id)) })).filter(r => r.n).sort((x, y) => y.m / y.n - x.m / x.n);
+    V.innerHTML = `<div class="band"><div class="in"><h1>${_('Progress', '進步')}</h1><div class="form" style="margin-top:18px"><label>${_('Period', '期間')}<select id="pR">${opt([['7', _('Last 7 days', '最近 7 天')], ['30', _('Last 30 days', '最近 30 天')], ['90', _('Last 90 days', '最近 90 天')], ['all', _('All time', '全部')]], String(ui.range))}</select></label><label>${_('Player', '球員')}<select id="pP">${opt([['all', _('All players', '所有球員')], ...c.players.map(p => [p.id, plab(p)])], ui.player)}</select></label><label>${_('Drill', '項目')}<select id="pD">${opt([['all', _('All drills', '所有項目')], ...[...new Set([...drills(), ...Object.keys(grp)])].map(d => [d, dname(d)])], ui.drill)}</select></label></div>
+    ${T.n ? `<div class="stats" style="margin:28px 0">${S3(T.m, T.n)}</div>
+    ${seg('met', Object.entries(M).map(([k, v]) => [k, v[0]]), ui.metric)}<div style="margin-top:16px">${pts.length ? lineSVG(pts, { unit: un.length > 1 ? '' : un, max: ui.metric === 'p' ? 100 : undefined, fix: fx }) : `<p class="mut">${_('No data for this yet. It’s recorded when the camera is at half court.', '這段期間沒有這項數據。鏡頭放在中線時才會記錄。')}</p>`}</div>
+    <div style="margin-top:34px">${courts(shots, a[0].court)}</div>
+    <div class="two"><section class="sec"><h2>${_('Stats by drill', '各項目統計')}</h2><div class="form"><label>${_('Search', '搜尋')}<input id="pq" type="search" value="${h(ui.q)}"></label><label>${_('Sort by', '排序')}<select id="ps">${opt([['n', _('Most attempts', '出手最多')], ['p', _('Best accuracy', '命中率最高')], ['t', _('Most time', '練最久')], ['l', _('Most recent', '最近練習')]], ui.sort)}</select></label></div><div id="pl">${list()}</div></section>
+    ${rank.length > 1 ? `<section class="sec"><h2>${_('Accuracy by player', '球員命中率')}</h2>${rank.map(r => `<div class="bar"><div><b>${h(plab(r.p))}</b><span>${pct(r.m, r.n)} (${r.m}/${r.n})</span></div><u><i style="width:${r.m / r.n * 100}%;background:var(--c1)"></i></u></div>`).join('')}</section>` : ''}</div>` : `<p class="mut" style="padding:32px 0">${_('No shots in this range yet. Try another period, or go shoot a few.', '這個範圍還沒有投籃。換一個期間，或先去投幾球。')}</p>`}</div></div>`;
+    $('#pR').onchange = e => { ui.range = e.target.value === 'all' ? 'all' : +e.target.value; route(); }; $('#pP').onchange = e => { ui.player = e.target.value; route(); }; $('#pD').onchange = e => { ui.drill = e.target.value; route(); };
+    onSeg('met', v => { ui.metric = v; route(); });
+    if ($('#pq')) { $('#pq').oninput = e => { ui.q = e.target.value; $('#pl').innerHTML = list(); }; $('#ps').onchange = e => { ui.sort = e.target.value; $('#pl').innerHTML = list(); }; $('#pl').onclick = e => { const b = e.target.closest('[data-d]'); if (b) { ui.drill = b.dataset.d; route(); scrollTo(0, 0); } }; }
+  },
+
+  me() {
+    const c = Store.cfg, sv = () => Store.saveCfg();
+    V.innerHTML = `<div class="band"><div class="in"><div class="hd"><h1>${_('Me', '我的')}</h1>${self.claude ? '<claude-share></claude-share>' : ''}${langSeg()}</div>
+    <section class="sec"><h2>${_('Other ways to record', '其他記錄方式')}</h2><div class="acts" style="margin-top:0"><button id="mf">${_('Import a video', '匯入影片')}</button><button id="mm">${_('Count by hand', '手動計數')}</button><button id="md">${_('Watch the demo', '看示範')}</button></div></section>
+    <section class="card" style="margin-top:34px">${guideCard()}</section>
+    <div class="two"><section class="sec"><h2>${_('Players', '球員')}</h2>${c.players.length > 1 ? `<label style="margin-bottom:8px">${_('Practicing now', '目前練習的人')}<select id="cp">${opt(c.players.map(p => [p.id, plab(p)]), c.player)}</select></label>` : ''}${c.players.map((p, i) => { const q = count(Store.list().filter(s => s.player === p.id)); return `<div style="padding:12px 0;border-bottom:1px solid var(--line)"><div class="form" style="grid-template-columns:minmax(0,1fr) 130px"><label>${_('Name', '名字')}<input id="pn${i}" data-n="${i}" value="${h(plab(p))}" maxlength="20"></label><label>${_('Shooting hand', '慣用手')}<select id="ph${i}" data-h="${i}">${opt([['r', _('Right', '右手')], ['l', _('Left', '左手')]], p.hand)}</select></label></div><div class="hd" style="margin-top:8px"><small class="mut">${q.m}/${q.n} · ${pct(q.m, q.n)} · ${dur(q.t)}</small>${c.players.length > 1 ? `<button data-x="${i}">${_('Remove', '移除')}</button>` : ''}</div></div>`; }).join('')}<div class="acts"><button id="pa">${_('Add player', '新增球員')}</button></div></section>
+    <div><section class="sec"><h2>${_('Tracking', '偵測設定')}</h2><div style="display:grid;gap:14px"><label>${_('Court', '球場尺寸')}<select id="cs">${opt(Object.entries(COURTS).map(([k, v]) => [k, _(...v.name)]), c.court)}</select></label><label>${_('Net', '籃網')}<select id="cn">${opt([['1', _('Hoop has a net', '有籃網')], ['0', _('No net', '沒有籃網')]], c.net ? '1' : '0')}</select></label></div></section>
+    <section class="sec"><h2>${_('My drills', '自訂項目')}</h2><p class="mut sm" style="margin-bottom:12px">${_('Workouts are sorted by where you shoot from. Add your own names here and pick them when you edit a workout.', '練習會依站位自動分類。可以在這裡加自己的項目，編輯紀錄時就能選。')}</p>${c.custom.length ? `<div class="acts" style="margin:0 0 14px">${c.custom.map((d, i) => `<button data-dx="${i}" aria-label="${_('Remove', '移除')} ${h(d)}">${h(d)} ✕</button>`).join('')}</div>` : ''}<form id="df" class="form" style="grid-template-columns:minmax(0,1fr) auto;align-items:end"><label>${_('New drill', '新增項目')}<input id="dn" maxlength="24" placeholder="${_('Left-hand pull-ups', '左側急停跳投')}"></label><button>${_('Add', '新增')}</button></form></section>
+    <section class="sec"><h2>${_('Data', '資料')}</h2><p class="mut">${Store.cloud ? _('Your stats sync to your account.', '數據已同步到你的帳號。') : self.claude ? _('Your stats are on this device. They sync to your account when you’re signed in.', '數據目前存在這台裝置，登入後會同步到你的帳號。') : _('Your stats are saved in this browser only, with no account. Export a backup now and then, and use it to move to another device.', '數據只存在這個瀏覽器裡，不需要帳號。記得偶爾匯出備份，換裝置時也用它搬資料。')} ${_('Videos stay on the device that recorded them and are never uploaded.', '錄影只留在拍攝的那台裝置，不會上傳。')}</p><p class="mut" id="use"></p><div class="acts"><button id="bx">${_('Export backup', '匯出備份')}</button><button id="bi">${_('Import backup', '匯入備份')}</button><button id="cv">${_('Delete all videos', '刪除所有錄影')}</button></div></section></div></div></div></div>`;
+    onLang(); $('#mf').onclick = () => $('#pick').click(); $('#mm').onclick = Live.manual; $('#md').onclick = Live.demo; if ($('#cp')) $('#cp').onchange = e => { c.player = e.target.value; sv(); };
+    V.querySelectorAll('[data-n]').forEach(e => e.onchange = () => { c.players[e.dataset.n].name = e.value.trim() || _('Player', '球員'); sv(); }); V.querySelectorAll('[data-h]').forEach(e => e.onchange = () => { c.players[e.dataset.h].hand = e.value; sv(); });
+    V.querySelectorAll('[data-x]').forEach(e => sure(e, again(), () => { const [p] = c.players.splice(e.dataset.x, 1); if (c.player === p.id) c.player = c.players[0].id; sv(); route(); }));
+    V.querySelectorAll('[data-dx]').forEach(e => sure(e, again(), () => { c.custom.splice(e.dataset.dx, 1); sv(); route(); }));
+    $('#pa').onclick = () => { c.players.push({ id: uid('p'), name: _('Player ', '球員 ') + (c.players.length + 1), hand: 'r' }); sv(); route(); };
+    $('#df').onsubmit = e => { e.preventDefault(); const v = $('#dn').value.trim(); if (v && !c.custom.includes(v)) { c.custom.push(v); sv(); route(); } };
+    $('#cs').onchange = e => { c.court = e.target.value; sv(); }; $('#cn').onchange = e => { c.net = e.target.value === '1'; sv(); };
+    sure($('#cv'), again(), () => Clips.clear().then(() => { toast(_('Videos deleted. Your stats are still here.', '錄影已刪除，數據都還在。')); route(); }));
+    $('#bx').onclick = backup; $('#bi').onclick = () => $('#bak').click();
+    navigator.storage?.estimate?.().then(q => { const n = (q.usage / 1e6).toFixed(0); if ($('#use')) $('#use').textContent = _(`Using ${n} MB on this device.`, `這台裝置已用 ${n} MB。`); }).catch(() => {});
+  },
+
+  async sess(s, demo) {
+    const c = COURTS[s.court] || COURTS.fiba, T = count([s]), sh = s.shots, sv = () => { if (!demo) Store.save(s); route(); }, nm = pname(s.player);
+    const at = sh.filter(q => q.x != null), split = [[_('Paint', '禁區'), q => !isThree(c, q.x, q.y) && inPaint(c, q.x, q.y)], [_('Mid-range', '中距離'), q => !isThree(c, q.x, q.y) && !inPaint(c, q.x, q.y)], [_('Three', '三分'), q => isThree(c, q.x, q.y)]].map(([n, f]) => { const a = at.filter(f); return [n, a.reduce((x, q) => x + q.m, 0), a.length]; });
+    const A = vals(sh, 'a'), P = vals(sh, 'p'), J = vals(sh, 'j').sort((x, y) => x - y), K = vals(sh, 'k'), E = vals(sh, 'e'), D = vals(sh, 'd').sort((x, y) => x - y), R = sh.map((q, i) => ({ n: i + 1, v: q.r })).filter(q => q.v), mv = vals(sh, 'v'), unk = sh.length - at.length, ub = sh.filter(q => q.c < .6).length;
+    const cm = _('cm', '公分'), tiles = [A.length && [_('Arc', '入射角'), Math.round(mean(A)), '°', _('Entry angle. Aim for about 45°', '一般建議約 45°')], P.length && [_('Peak', '最高點'), mean(P).toFixed(1), _('m', '公尺'), _('Ball’s highest point', '球離地最高的位置')], J.length && [_('Jump', '起跳'), J[J.length >> 1], cm, _(`Feet off the floor. Best ${Math.max(...J)} cm`, `最高 ${Math.max(...J)} 公分`)], K.length && [_('Knee bend', '屈膝'), Math.round(mean(K)), '°', _('At the bottom of your dip', '蹲到最低時彎了多少')], E.length && [_('Elbow', '手肘'), Math.round(mean(E)), '°', _('Bend as you raise the ball', '舉球時的彎曲角度')], D.length && [_('Drift', '落地位移'), D[D.length >> 1], cm, _('Takeoff to landing, median', '起跳點到落地點（中位數）')], mv.length && [_('Shot type', '出手方式'), pct(mv.filter(v => !v).length, mv.length), '', _('Set shots. The rest were on the move', '定點出手，其餘是移動中')]].filter(Boolean);
+    V.innerHTML = `<div class="band"><div class="in"><div class="hd"><div class="hd" style="flex-wrap:nowrap"><span class="av">${h([...nm][0] || '')}</span><div><p><b>${h(nm)}</b></p><small class="mut">${demo ? _('Demo result, not saved', '示範結果，不會儲存') : h([when(s.start), dur(s.secs), s.place].filter(Boolean).join(' · '))}</small></div></div>${demo ? '' : `<button id="ed">${_('Edit', '編輯')}</button>`}</div>
+    <h1 style="margin:22px 0 4px">${h(dname(s.drill))}</h1>${(s.tags || []).length ? `<p class="mut">${s.tags.map(t => '#' + h(t)).join('  ')}</p>` : ''}${s.note ? `<p style="margin-top:6px">${h(s.note)}</p>` : ''}
+    <div class="stats" style="margin:22px 0 28px">${S3(T.m, T.n)}</div>
+    ${at.length ? `${courts(sh, s.court)}${unk ? `<p class="mut sm" style="margin-top:10px">${_(`${shotsN(unk)} without a location. Tap a shot below to add one.`, `有 ${unk} 球沒有位置，不在圖上。點下面的投籃可以補。`)}</p>` : ''}
+    ${s.tier === 'est' ? `<p class="mut sm" style="margin-top:10px">${_('Spots are estimated from this camera angle and can be off by about half a metre to a metre. Shots near a line may count in the wrong zone. Tap a shot below to fix its spot.', '這次的投籃點是推估的，大約會差半公尺到一公尺，靠近線的球可能會算到隔壁區。點下面的投籃可以修正位置。')}</p>` : ''}
+    <div class="stats s" style="margin-top:28px">${split.map(([n, m, k]) => `<div><b class="num">${pct(m, k)}</b>${n} ${m}/${k}</div>`).join('')}</div>` : `<p class="card">${_('This camera spot only tracked makes and misses. For a shot map and heat zones, set the camera at half court with the paint in frame, or choose Estimate my spots before you start.', '這次的鏡頭位置只測得到命中和沒進。想要投籃點和熱區，請把鏡頭放在中線並拍到整個禁區，或在開始前選「推估投籃點」。')}</p>`}
+    <section id="cl" class="sec" hidden><h2>${_('Replays', '回放')}</h2><div class="clips"></div></section>
+    ${tiles.length ? `<section class="sec"><h2>${_('Shooting form, average', '投籃姿勢（平均）')}</h2><div class="tiles">${tiles.map(t => `<div>${t[0]}<b class="num">${t[1]}<small> ${t[2]}</small></b>${t[3]}</div>`).join('')}</div><p class="mut sm" style="margin-top:14px">${_('Estimated from one camera, so compare against yourself. Knee and elbow are the least exact.', '從單一鏡頭推估，適合跟自己比較。屈膝和手肘的誤差最大。')}</p></section>` : ''}
+    <div class="two">${R.length ? `<section class="sec"><h2>${_('Release time, average ', '出手時間，平均 ')}${mean(R.map(r => r.v)).toFixed(2)}${_(' s', ' 秒')}</h2>${barsSVG(R, { unit: _(' s', ' 秒'), fix: 2 })}<p class="mut sm">${_('Seconds from the ball’s lowest point to release, by shot number.', '從球在最低點舉起到離手的秒數。橫軸是第幾球。')}</p></section>` : ''}
+    ${arcsSVG(sh) ? `<section class="sec"><h2>${_('Ball paths', '投籃軌跡')}</h2>${arcsSVG(sh)}<div class="key"><span><i style="background:#ff6b30"></i>${_('Make, solid', '命中（實線）')}</span><span><i style="background:#cdd5e0"></i>${_('Miss, dashed', '沒進（虛線）')}</span></div></section>` : ''}</div>
+    <section class="sec"><h2>${_('Shot by shot', '每一球')}</h2>${ub ? `<p class="mut" style="margin-bottom:8px">${_(`${shotsN(ub)} marked not sure. Tap to confirm or fix.`, `有 ${ub} 球判斷不確定，點進去可以確認或修改。`)}</p>` : ''}<div class="shots">${sh.map((q, i) => `<button class="row" data-i="${i}"><div><p><b>${i + 1}</b>  ${areaName(c, q)}${q.g ? _(' (estimated)', '（推估）') : ''}</p><small class="mut">${[clock(q.t), q.a && _(`Arc ${q.a}°`, `入射 ${q.a}°`), q.r && _(`Release ${q.r}s`, `出手 ${q.r} 秒`)].filter(Boolean).join(' · ')}</small></div><div>${q.c < .6 ? `<span class="tag q">${_('Not sure', '不確定')}</span> ` : ''}<span class="tag ${q.m ? 'i' : 'o'}">${mm(q.m)}</span></div></button>`).join('')}</div></section>
+    <div class="acts" style="margin-top:28px">${demo ? `<button class="pri" id="go">${_('Start practice', '開始練習')}</button>` : `<button id="del">${_('Delete workout', '刪除這次練習')}</button>`}</div></div></div>`;
+    if ($('#go')) $('#go').onclick = start; $('.shots').onclick = e => { const b = e.target.closest('[data-i]'); if (b) editShot(s, +b.dataset.i, sv, demo); };
+    if (demo) return; sure($('#del'), again(), () => { Store.remove(s.id); location.hash = 'log'; }); $('#ed').onclick = () => editSess(s, sv);
+    const box = $('#cl'); if (s.src === 'manual' || !await Clips.has(s.id)) return;
+    const th = await Clips.getThumb(s.id), idx = f => sh.map((q, i) => f(q) ? i : -1).filter(i => i >= 0), L = [[_('All shots', '每一球'), idx(() => 1)], [_('All makes', '全部進球'), idx(q => q.m)], [_('All misses', '全部沒進'), idx(q => !q.m)]];
+    const run = f => { let b = [], a = []; sh.forEach((q, i) => { if (f(q)) { if (q.m) a.push(i); else { if (a.length > b.length) b = a; a = []; } } }); return a.length > b.length ? a : b; };
+    const s3 = run(q => q.x != null && isThree(c, q.x, q.y)), sa = run(() => 1); if (s3.length > 1) L.unshift([_('3PT streak', '三分連進'), s3]); if (sa.length > 2) L.unshift([_('Best streak', '最長連進'), sa]);
+    if (!box.isConnected) return; const LL = L.filter(l => l[1].length); box.hidden = false;
+    $('.clips', box).innerHTML = LL.map((l, i) => `<button data-c="${i}"><span ${th ? `style="background-image:url(${h(th)})"` : ''}><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg></span><b>${l[0]}</b><small class="mut" style="display:block">${shotsN(l[1].length)}</small></button>`).join('');
+    $('.clips', box).onclick = e => { const b = e.target.closest('[data-c]'); if (b) play(s, LL[b.dataset.c][1]); };
+  },
+};
+
+function editShot(s, i, done, demo) {
+  const q = s.shots[i], d = $('#dlg'); let pos = q.x == null ? null : [q.x, q.y], m = q.m; const re = () => { if (s.auto) s.drill = autoDrill(s); d.close(); done(); };
+  const draw = () => {
+    d.innerHTML = `<h2>${_('Shot ' + (i + 1), `第 ${i + 1} 球`)}</h2><div style="margin:14px 0">${seg('em', [['1', mm(1)], ['0', mm(0)]], String(m))}</div><p class="sm mut" style="margin-bottom:8px">${_('Tap the court to move the spot', '點球場可以修改站位')}</p><div id="ec">${courtSVG([], { mode: 'dot', court: s.court, mark: pos })}</div><div class="acts"><button class="pri" id="es">${_('Save', '儲存')}</button><button id="ep" hidden>${_('Watch replay', '看回放')}</button><button id="ex">${_('Delete shot', '刪除這球')}</button><button id="eq">${_('Cancel', '取消')}</button></div>`;
+    onSeg('em', v => { m = +v; draw(); }); $('#ec').onclick = e => { pos = courtPoint($('#ec svg'), e); draw(); };
+    $('#es').onclick = () => { q.m = m; q.c = 1; if (pos && (pos[0] !== q.x || pos[1] !== q.y)) { [q.x, q.y] = pos; delete q.g; } re(); };
+    $('#eq').onclick = () => d.close(); sure($('#ex'), again(), () => { if (s.shots.length < 2) return toast(_('This is the only shot. Delete the workout instead.', '只剩一球。要全部刪掉的話，請刪除這次練習。')); s.shots.splice(i, 1); re(); });
+    if (!demo) Clips.has(s.id).then(y => { const b = $('#ep'); if (y && b) { b.hidden = false; b.onclick = () => { d.close(); play(s, [i]); }; } });
+  }; draw(); d.showModal();
+}
+function editSess(s, done) {
+  const d = $('#dlg'), c = Store.cfg;
+  d.innerHTML = `<h2>${_('Edit workout', '編輯練習')}</h2><form id="ef" style="display:grid;gap:14px;margin-top:14px"><label>${_('Drill', '項目')}<select id="e1">${opt([...new Set([...drills(), s.drill])].map(x => [x, dname(x)]), s.drill)}</select></label><label>${_('Player', '球員')}<select id="e2">${opt(c.players.map(p => [p.id, plab(p)]), s.player)}</select></label><label>${_('Place', '場地')}<input id="e3" value="${h(s.place)}" maxlength="40"></label><label>${_('Tags, separated by commas', '標籤（用逗號分開）')}<input id="e4" value="${h((s.tags || []).join(', '))}"></label><label>${_('Notes', '筆記')}<textarea id="e5" rows="3">${h(s.note)}</textarea></label><div class="acts" style="margin:0"><button class="pri">${_('Save', '儲存')}</button><button type="button" id="e9">${_('Cancel', '取消')}</button></div></form>`;
+  $('#e9').onclick = () => d.close(); $('#ef').onsubmit = e => { e.preventDefault(); if (s.drill !== $('#e1').value) { s.drill = $('#e1').value; delete s.auto; } s.player = $('#e2').value; s.place = $('#e3').value.trim(); s.tags = $('#e4').value.split(/[,，、]/).map(x => x.trim().replace(/^#/, '')).filter(Boolean).slice(0, 8); s.note = $('#e5').value.trim(); d.close(); done(); };
+  d.showModal();
+}
+
+// 逐球回放：影片上疊軌跡
+async function play(s, list) {
+  const blob = await Clips.get(s.id); if (!blob) return toast(_('This video isn’t on this device.', '這台裝置上沒有這次的錄影。'));
+  const d = $('#player'), url = URL.createObjectURL(blob); let k = 0, slow = false, live = true;
+  d.innerHTML = `<div class="pv"><video playsinline muted></video><canvas></canvas></div><p id="v5" style="padding:12px 16px 6px"></p><div class="ctl"><button id="v1">${_('Previous', '上一球')}</button><button id="v2">${_('Next', '下一球')}</button><button id="v3">${_('Slow motion', '慢動作')}</button><button id="v4">${_('Close', '關閉')}</button></div>`;
+  const v = $('video', d), cv = $('canvas', d); v.src = url; d.showModal();
+  await new Promise(r => { v.onloadedmetadata = r; v.onerror = r; });
+  if (v.error) { d.close(); return toast(_('This video can’t be played.', '這段錄影無法播放。')); }
+  if (!isFinite(v.duration)) { v.currentTime = 1e7; await new Promise(r => { v.ondurationchange = r; setTimeout(r, 2500); }); } // 瀏覽器錄的 webm 沒有長度
+  const go = i => { if (i < 0 || i >= list.length) return; k = i; const q = s.shots[list[k]]; v.currentTime = Math.max(0, q.t - 1.3); v.playbackRate = slow ? .35 : 1; v.play().catch(() => {}); $('#v5').textContent = [_('Shot ' + (list[k] + 1), `第 ${list[k] + 1} 球`), mm(q.m), areaName(COURTS[s.court], q), q.a && _(`Arc ${q.a}°`, `入射角 ${q.a}°`)].filter(Boolean).join(' · '); $('#v1').disabled = !k; $('#v2').disabled = k === list.length - 1; };
+  const paint = () => {
+    if (!live) return; requestAnimationFrame(paint); const q = s.shots[list[k]], w = cv.clientWidth, hh = cv.clientHeight; if (cv.width !== w) cv.width = w; if (cv.height !== hh) cv.height = hh;
+    const c = cv.getContext('2d'); c.clearRect(0, 0, w, hh); const t = (v.currentTime - q.t) * 100;
+    if (q.l && s.view) { const a = s.view.a, W = w / hh > a ? hh * a : w, H = W / a, x0 = (w - W) / 2, y0 = (hh - H) / 2, r = s.view.r * W / 100; c.strokeStyle = q.m ? '#ff6b30' : '#cdd5e0'; c.lineWidth = 4; c.lineCap = c.lineJoin = 'round'; c.beginPath(); let n = 0; for (let i = 0; i < q.l.length && q.l[i] <= t; i += 3) { const x = x0 + (s.view.cx + (q.o?.[0] || 0)) * W + q.l[i + 1] * r, y = y0 + (s.view.cy + (q.o?.[1] || 0)) * H + q.l[i + 2] * r; n++ ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke(); }
+    if (t > 260 && !v.seeking) k < list.length - 1 ? go(k + 1) : v.pause();
+  };
+  $('#v1').onclick = () => go(k - 1); $('#v2').onclick = () => go(k + 1); $('#v3').onclick = e => { slow = !slow; e.target.textContent = slow ? _('Normal speed', '正常速度') : _('Slow motion', '慢動作'); go(k); }; $('#v4').onclick = () => d.close();
+  d.onclose = () => { live = false; v.pause(); v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); d.innerHTML = ''; }; go(0); paint();
+}
+
+const I = { home: '<path d="M3 11l9-8 9 8v10H3z"/>', log: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>', progress: '<path d="M3 3v18h18M7 15l4-5 4 3 6-8"/>', me: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-5 4-7 8-7s8 2 8 7"/>' };
+let shown = '';
+self.route = function route() {
+  const k = location.hash.slice(1) || 'home', y = scrollY, v = views[k] && k !== 'sess' ? k : null; document.documentElement.lang = _('en', 'zh-Hant');
+  $('#nav').innerHTML = [['home', _('Home', '首頁')], ['log', _('Workouts', '紀錄')], 0, ['progress', _('Progress', '進步')], ['me', _('Me', '我的')]].map(q => q ? `<a href="#${q[0]}" ${(v || (Store.all[k] ? 'log' : '')) === q[0] ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24">${I[q[0]]}</svg><span>${q[1]}</span></a>` : `<button id="nb"><i></i><span>${_('Start', '開始')}</span></button>`).join(''); $('#nb').onclick = start;
+  if (k === 'demo' && Live.demoSession) views.sess(Live.demoSession, true); else if (Store.all[k]) views.sess(Store.all[k]); else views[v || 'home']();
+  scrollTo(0, shown === k ? y : 0); shown = k;
+};
+const route = self.route;
+addEventListener('hashchange', route);
+Store.on = () => { if (!Live.on && !document.querySelector('dialog[open]') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) route(); };
+$('#bak').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) restore(f); };
+$('#pick').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) Live.file(f); };
+const tip = $('#tip'), showTip = e => { const t = e.target.closest?.('[data-tip]'); tip.hidden = !t; if (t) { tip.textContent = t.dataset.tip; const w = tip.offsetWidth / 2 + 6; tip.style.left = Math.max(w, Math.min(innerWidth - w, e.clientX)) + 'px'; tip.style.top = e.clientY + 'px'; } };
+addEventListener('pointermove', showTip); addEventListener('pointerdown', showTip); addEventListener('scroll', () => tip.hidden = true, { passive: true });
+route(); if (self.claude?.use) Store.sync();
+else { navigator.storage?.persist?.().catch(() => {}); if (location.protocol === 'https:' || location.hostname === 'localhost') navigator.serviceWorker?.register('sw.js').catch(e => console.warn('sw', e)); }
+}

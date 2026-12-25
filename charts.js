@@ -1,0 +1,123 @@
+const h = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const COURTS = {
+  fiba: { name: ['FIBA (6.75 m arc)', 'FIBA（三分線 6.75 公尺）'], lane: 2.45, base: 1.575, ft: 4.225, side: 6.6, r: 6.75, half: 7.5 },
+  nba: { name: ['NBA (7.24 m arc)', 'NBA（三分線 7.24 公尺）'], lane: 2.44, base: 1.575, ft: 4.215, side: 6.706, r: 7.24, half: 7.62 },
+};
+const RA = 2.44;
+const cornerY = c => Math.sqrt(c.r * c.r - c.side * c.side);
+const isThree = (c, x, y) => y < cornerY(c) ? Math.abs(x) > c.side : Math.hypot(x, y) > c.r;
+const inPaint = (c, x, y) => Math.abs(x) <= c.lane && y <= c.ft;
+// 十個熱區，和參考圖相同的分法
+const ZONES = { rim: ['At the rim', '籃下'], lm: ['Left mid-range', '左側中距離'], rm: ['Right mid-range', '右側中距離'], le: ['Left elbow', '左肘區'], re: ['Right elbow', '右肘區'], lc: ['Left corner 3', '左底角三分'], rc: ['Right corner 3', '右底角三分'], lw: ['Left wing 3', '左翼三分'], rw: ['Right wing 3', '右翼三分'], top: ['Top 3', '弧頂三分'] };
+const zname = z => _(...ZONES[z]);
+function zoneOf(c, x, y) {
+  const s = x < 0 ? 'l' : 'r', a = Math.atan2(Math.abs(x), y) * 180 / Math.PI;
+  if (isThree(c, x, y)) return y < cornerY(c) ? s + 'c' : a < 30 ? 'top' : s + 'w';
+  if (Math.hypot(x, y) < RA || (y < 0 && Math.abs(x) < c.lane)) return 'rim';
+  return s + (a > 45 ? 'm' : 'e');
+}
+const HOT = { rim: [.55, .4], mid: [.45, .36], three: [.4, .32] };
+const heat = (z, m, n) => { if (!n) return 'none'; const [a, b] = HOT[z === 'rim' ? 'rim' : 'lm rm le re'.includes(z) ? 'mid' : 'three'], p = m / n; return p >= a ? 'hot' : p < b ? 'cold' : 'avg'; };
+const pct = (m, n) => n ? Math.round(m / n * 100) + '%' : '–';
+
+let clipN = 0;
+function courtSVG(shots, { mode = 'zone', court = 'fiba', mark, label = _('Shot chart', '投籃圖') } = {}) {
+  const c = COURTS[court] || COURTS.fiba, k = 40, W = 8.2, B = c.base, Y = 9.5, yc = cornerY(c), id = 'cp' + ++clipN;
+  const X = v => +((v + W) * k).toFixed(1), V = v => +((v + B) * k).toFixed(1), P = a => a.map(p => X(p[0]) + ',' + V(p[1])).join(' ');
+  const st = Object.fromEntries(Object.keys(ZONES).map(z => [z, [0, 0]]));
+  for (const s of shots) if (s.x != null) { const z = st[zoneOf(c, s.x, s.y)]; z[1]++; z[0] += s.m; }
+  const cls = z => mode === 'zone' ? 'z ' + heat(z, ...st[z]) : 'z flat', poly = (z, p) => `<polygon class="${cls(z)}" points="${P(p)}"/>`;
+  const e = Y + 1, t30 = Math.tan(Math.PI / 6) * e, arc = `A${c.r * k} ${c.r * k} 0 0 0`;
+  const three = `M${X(-c.side)} ${V(-B)}V${V(yc)}${arc} ${X(c.side)} ${V(yc)}V${V(-B)}`, b1 = Math.sqrt(RA * RA - c.lane * c.lane || 0) || 0;
+  const rim = `M${X(-RA)} ${V(-B)}V${V(b1)}A${RA * k} ${RA * k} 0 0 0 ${X(RA)} ${V(b1)}V${V(-B)}Z`;
+  let o = `<svg class="court ${mode}" viewBox="0 0 ${2 * W * k} ${(Y + B) * k}" role="img" aria-label="${h(label)}"><defs><clipPath id="${id}"><path d="${three}Z"/></clipPath></defs>`;
+  for (const s of [-1, 1]) { const q = s < 0 ? 'l' : 'r'; o += poly(q + 'w', [[s * W, yc], [0, yc], [0, 0], [s * t30, e], [s * W, e]]) + poly(q + 'c', [[s * W, -B], [s * c.side, -B], [s * c.side, yc], [s * W, yc]]); }
+  o += poly('top', [[0, 0], [-t30, e], [t30, e]]) + `<g clip-path="url(#${id})">`;
+  for (const s of [-1, 1]) { const q = s < 0 ? 'l' : 'r'; o += poly(q + 'm', [[0, -B], [s * W, -B], [s * W, W], [0, 0]]) + poly(q + 'e', [[0, 0], [s * W, W], [0, 2 * W]]); }
+  o += `</g><path class="${cls('rim')}" d="${rim}"/><g class="ln"><rect x="${X(-c.lane)}" y="${V(-B)}" width="${2 * c.lane * k}" height="${(c.ft + B) * k}"/><circle cx="${X(0)}" cy="${V(c.ft)}" r="${1.8 * k}"/><path d="M${X(-1.25)} ${V(0)}A${1.25 * k} ${1.25 * k} 0 0 0 ${X(1.25)} ${V(0)}"/><path class="tp" d="${three}"/><path d="M${X(-c.half)} 0V${V(Y)}M${X(c.half)} 0V${V(Y)}"/></g><path class="bd" d="M${X(-.9)} ${V(-.38)}H${X(.9)}"/><circle class="rm" cx="${X(0)}" cy="${V(0)}" r="9"/>`;
+  if (mode === 'zone') {
+    const m = (c.side + W) / 2 + .02, at = { rim: [0, 1.15], lm: [-4.6, .9], rm: [4.6, .9], le: [-2, 4.55], re: [2, 4.55], lc: [-m, -.2], rc: [m, -.2], lw: [-6.45, 5.2], rw: [6.45, 5.2], top: [0, 8.1] };
+    for (const z in at) if (st[z][1]) { const s = z[1] === 'c' ? 17 : 23, [x, y] = at[z]; o += `<g class="zt"><title>${zname(z)}</title><text x="${X(x)}" y="${V(y)}" style="font-size:${s}px">${pct(...st[z])}</text><text x="${X(x)}" y="${V(y) + s * .98}" style="font-size:${s * .86}px">${st[z][0]}/${st[z][1]}</text></g>`; }
+  } else shots.forEach((s, i) => {
+    const r = shots.length > 250 ? 4.5 : shots.length > 80 ? 6.5 : 8.5, q = r * .72;
+    if (s.x == null) return; const x = X(Math.max(-W + .2, Math.min(W - .2, s.x))), y = V(Math.max(-B + .2, Math.min(Y - .2, s.y)));
+    o += s.m ? `<circle class="mk" data-i="${i}" cx="${x}" cy="${y}" r="${r}"/>` : `<path class="ms" data-i="${i}" d="M${x - q} ${y - q}l${2 * q} ${2 * q}m0-${2 * q}l-${2 * q} ${2 * q}"/>`;
+  });
+  if (mark) o += `<circle class="pick" cx="${X(mark[0])}" cy="${V(mark[1])}" r="14"/>`;
+  return o + '</svg>';
+}
+// 點在球場圖上的位置 -> 公尺
+function courtPoint(svg, ev) {
+  const p = new DOMPoint(ev.clientX, ev.clientY).matrixTransform(svg.getScreenCTM().inverse());
+  return [+(p.x / 40 - 8.2).toFixed(2), +(p.y / 40 - 1.575).toFixed(2)];
+}
+
+// 從鏡頭看過去的飛行軌跡，籃框為中心，單位是籃框寬度的 1/100
+function arcsSVG(shots) {
+  const w = 720, H = 400, a = shots.filter(s => s.l && s.l.length > 11);
+  if (!a.length) return '';
+  let top = -500; for (const s of a) for (let i = 2; i < s.l.length; i += 3) top = Math.min(top, s.l[i]);
+  const k = Math.min(.42, 270 / -top), y0 = 300, X = x => (w / 2 + x * k).toFixed(1), Y = y => (y0 + y * k).toFixed(1);
+  const line = s => { let d = ''; for (let i = 0; i < s.l.length; i += 3) d += (i ? 'L' : 'M') + X(s.l[i + 1]) + ' ' + Y(s.l[i + 2]); return d; };
+  return `<svg class="arcs" viewBox="0 0 ${w} ${H}" role="img" aria-label="${_('Ball paths', '投籃軌跡')}"><rect class="gl" x="${X(-200)}" y="${Y(-200)}" width="${400 * k}" height="${225 * k}"/><rect class="gl" x="${X(-67)}" y="${Y(-110)}" width="${134 * k}" height="${100 * k}"/>` +
+    a.map(s => `<path class="${s.m ? 'in' : 'out'}" d="${line(s)}"/>`).join('') + `<path class="hp" d="M${X(-50)} ${Y(0)}H${X(50)}"/><path class="nt" d="M${X(-50)} ${Y(0)}L${X(-28)} ${Y(95)}H${X(28)}L${X(50)} ${Y(0)}M${X(-25)} ${Y(0)}L${X(-10)} ${Y(95)}M${X(25)} ${Y(0)}L${X(10)} ${Y(95)}"/></svg>`;
+}
+
+const nice = m => { const p = 10 ** Math.floor(Math.log10(m)); return [1, 2, 2.5, 5, 10].map(q => q * p).find(q => q >= m); };
+// 每一球一條的長條圖
+function barsSVG(vals, { unit = '', w = 720, fix = 1 } = {}) {
+  const H = 220, L = innerWidth < 560 ? 58 : 40, max = nice(Math.max(...vals.map(v => v.v)) * 1.05), n = vals.length, bw = (w - L - 6) / n, y = v => 10 + (H - 40) * (1 - v / max);
+  let o = `<svg class="ch" viewBox="0 0 ${w} ${H}" role="img" aria-label="${_('Bar chart', '長條圖')}">`;
+  for (let i = 0; i <= 4; i++) { const v = max * i / 4; o += `<path class="gd" d="M${L} ${y(v)}H${w}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${+v.toFixed(2)}</text>`; }
+  vals.forEach((d, i) => { const b = Math.min(24, Math.max(2, bw - 2)), x = L + 3 + i * bw + (bw - b) / 2; o += `<rect class="hit" x="${L + 3 + i * bw}" y="10" width="${bw}" height="${H - 40}" data-tip="${h(d.tip || `${_('Shot ' + d.n, `第 ${d.n} 球`)}　${d.v.toFixed(fix)}${unit}`)}"/><path class="br" d="M${x} ${y(0)}V${y(d.v) + Math.min(4, b / 2)}q0 -${Math.min(4, b / 2)} ${Math.min(4, b / 2)} -${Math.min(4, b / 2)}h${b - 2 * Math.min(4, b / 2)}q${Math.min(4, b / 2)} 0 ${Math.min(4, b / 2)} ${Math.min(4, b / 2)}V${y(0)}Z"/>`; });
+  const st = Math.max(1, Math.ceil(n / 8)); vals.forEach((d, i) => { if ((i + 1) % st === 0 || n < 9) o += `<text x="${L + 3 + (i + .5) * bw}" y="${H - 10}" text-anchor="middle">${d.n}</text>`; });
+  return o + '</svg>';
+}
+function lineSVG(pts, { unit = '', w = 720, max, min = 0, fix = 0 } = {}) {
+  const H = 260, N = innerWidth < 560, L = N ? 66 : 46, R = N ? 60 : 50, hi = max ?? nice(Math.max(...pts.map(p => p.v)) * 1.05), n = pts.length;
+  const x = i => n < 2 ? (L + w - R) / 2 : L + 10 + i * (w - L - R - 10) / (n - 1), y = v => 16 + (H - 50) * (1 - (v - min) / (hi - min));
+  let o = `<svg class="ch" viewBox="0 0 ${w} ${H}" role="img" aria-label="${_('Trend chart', '趨勢圖')}">`;
+  for (let i = 0; i <= 4; i++) { const v = min + (hi - min) * i / 4; o += `<path class="gd" d="M${L} ${y(v)}H${w - R + 8}"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${+v.toFixed(2)}${unit}</text>`; }
+  o += `<path class="li" d="${pts.map((p, i) => (i ? 'L' : 'M') + x(i) + ' ' + y(p.v)).join('')}"/>`;
+  const st = Math.max(1, Math.ceil(n / 6)), bw = (w - L - R) / n;
+  pts.forEach((p, i) => { o += `<circle class="pt" cx="${x(i)}" cy="${y(p.v)}" r="4.5"/>`; if ((n - 1 - i) % st === 0) o += `<text x="${x(i)}" y="${H - 8}" text-anchor="middle">${h(p.x)}</text>`; o += `<rect class="hit" x="${x(i) - bw / 2}" y="0" width="${bw}" height="${H}" data-tip="${h(p.tip)}"/>`; });
+  const l = pts[n - 1]; return o + `<text class="end" x="${x(n - 1) + 9}" y="${y(l.v) + 5}">${l.v.toFixed(fix)}${unit}</text></svg>`;
+}
+function donutSVG(parts) {
+  const sum = parts.reduce((a, p) => a + p.v, 0), R = 80, r = 48; let a = -Math.PI / 2, o = `<svg class="donut" viewBox="-86 -86 172 172" role="img" aria-label="${_('Attempts by drill', '各項目出手比例')}">`;
+  for (const p of parts) {
+    const b = a + Math.min(p.v / sum, .9999) * 2 * Math.PI, f = (q, g) => `${(q * Math.cos(g)).toFixed(2)} ${(q * Math.sin(g)).toFixed(2)}`, big = b - a > Math.PI ? 1 : 0;
+    o += `<path style="fill:${p.c}" data-tip="${h(p.name)}　${p.v}" d="M${f(R, a)}A${R} ${R} 0 ${big} 1 ${f(R, b)}L${f(r, b)}A${r} ${r} 0 ${big} 0 ${f(r, a)}Z"/>`; a = b;
+  }
+  return o + `<text class="big" y="4">${sum}</text><text y="22">${_('attempts', '次出手')}</text></svg>`;
+}
+
+// 首頁主圖：從中線看出去的夜間球場，線條用真的鏡頭投影算
+function heroSVG() {
+  const W = 1400, H = 800, cam = [0, 11.6, 1.75, .115, 0, 0, .74], P = (x, y, z) => Vision.view(cam, W, H, x, y, z), c = COURTS.fiba;
+  const path = (a, close) => a.map((p, i) => { const v = P(...p); return (i ? 'L' : 'M') + v[0].toFixed(1) + ' ' + v[1].toFixed(1); }).join('') + (close ? 'Z' : ''), sh = f => Array.from({ length: 41 }, (_, i) => f(i / 40));
+  const am = Math.asin(c.side / c.r), three = [[-c.side, -c.base, 0], ...sh(t => { const a = am * (2 * t - 1); return [c.r * Math.sin(a), c.r * Math.cos(a), 0]; }), [c.side, -c.base, 0]];
+  const arc = ([x, y], pk) => sh(t => [x * (1 - t), y * (1 - t), 2.2 + .85 * t + 4 * pk * t * (1 - t)]);
+  const hz = P(0, -c.base - 2.4, 0)[1].toFixed(1), rim = s => sh(t => [.225 * Math.cos(Math.PI * t), s * .225 * Math.sin(Math.PI * t), 3.05]), [bx, by] = P(0, 0, 3.05);
+  let net = ''; for (let i = -3; i <= 3; i++) for (const d of [-1, 1]) net += path([[i * .07, .1, 3.05], [(i + d) * .045, .1, 2.62]]);
+  const spots = [[[-5.6, 4.6], 2.6], [[-3.4, 3.2], 1.9], [[2.2, 4], 2], [[5.9, 3.6], 2.7], [[3.9, .9], 1.7]];
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="hf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a2114"/><stop offset="1" stop-color="#150e0a"/></linearGradient><radialGradient id="hl" gradientUnits="userSpaceOnUse" cx="${bx}" cy="${by}" r="620"><stop offset="0" stop-color="#39424f"/><stop offset=".45" stop-color="#1a1f26"/><stop offset="1" stop-color="#0b0c0e"/></radialGradient></defs>
+  <rect width="${W}" height="${H}" fill="url(#hl)"/><rect y="${hz}" width="${W}" height="${H}" fill="url(#hf)"/><path d="${path([[-c.lane, -c.base, 0], [c.lane, -c.base, 0], [c.lane, c.ft, 0], [-c.lane, c.ft, 0]], 1)}" fill="#7a2c10" stroke="#ffd9c4" stroke-width="2.5"/>
+  <path d="${path([[-c.half, 9, 0], [-c.half, -c.base, 0], [c.half, -c.base, 0], [c.half, 9, 0]])}${path(three)}" fill="none" stroke="#ffd9c4" stroke-width="2.5" opacity=".8"/>
+  <path d="${path([[-.09, -1.9, 0], [.09, -1.9, 0], [.09, -1.9, 3.3], [-.09, -1.9, 3.3]], 1)}" fill="#0b0c0e"/><path d="${path([[-.9, -.38, 2.9], [.9, -.38, 2.9], [.9, -.38, 3.95], [-.9, -.38, 3.95]], 1)}" fill="#dfe6ee" fill-opacity=".9" stroke="#fff" stroke-width="3"/><path d="${path([[-.3, -.38, 3.08], [.3, -.38, 3.08], [.3, -.38, 3.53], [-.3, -.38, 3.53]], 1)}" fill="none" stroke="#0b0c0e" stroke-width="3"/>
+  <path d="${path(rim(-1))}" fill="none" stroke="#c23c0c" stroke-width="4"/>${spots.map(([p, k], i) => `<path d="${path(arc(p, k))}" fill="none" stroke="${i === 2 ? '#aeb8c6' : '#ff6b30'}" stroke-width="${i === 2 ? 2.5 : 4}" stroke-linecap="round" ${i === 2 ? 'stroke-dasharray="3 9"' : ''} opacity="${i === 2 ? .7 : .92}"/>`).join('')}
+  <path d="${net}" stroke="#fff" stroke-width="1.6" opacity=".85" fill="none"/><path d="${path(rim(1))}" fill="none" stroke="#ff6b30" stroke-width="5"/></svg>`;
+}
+
+// 鏡頭位置對照：依模擬測試結果
+const CAN = { make: ['Makes and misses', '命中和沒進'], path: ['Ball path and replay', '軌跡和回放'], spots: ['Shot map and heat zones', '投籃點和熱區'], arc: ['Arc angle and peak height', '入射角和最高點'], form: ['Release, jump, knee, elbow', '出手時間、起跳、屈膝、手肘'] };
+const TIER = { full: 'make path spots arc form', wing: 'make path spots arc', spots: 'make path spots', est: 'make path spots', basic: 'make path' };
+// 球場加上鏡頭圖示：p 是鏡頭位置 (公尺)
+const camPin = ([x, y], n = '', main) => { const k = 40, W = 8.2 * k, X = W + x * k, Y = (y + 1.575) * k, a = Math.atan2(63 - Y, W - X), f = d => `${X + Math.cos(a + d) * 150} ${Y + Math.sin(a + d) * 150}`; return `<path d="M${X} ${Y}L${f(-.42)}L${f(.42)}Z" fill="${main ? '#ff6b30' : '#fff'}" opacity="${main ? .3 : .1}"/><circle cx="${X}" cy="${Y}" r="21" fill="${main ? '#ff6b30' : '#f5f6f7'}"/>${n ? `<text x="${X}" y="${Y + 8}" text-anchor="middle" font-size="23" font-weight="700" fill="#0b0c0e">${n}</text>` : ''}`; };
+const camMap = (pins, box, label) => courtSVG([], { mode: 'dot', court: Store.cfg.court, label }).replace(/viewBox="[^"]+"/, `viewBox="${box}"`).replace('</svg>', pins + '</svg>');
+function guideHTML() {
+  const cols = [['A', ['Half court', '中線'], 'full'], ['B', ['Wing', '側翼'], 'wing'], ['C', ['Sideline', '邊線'], 'basic'], ['D', ['Too close', '太近'], 'basic']], at = { A: [0, 13.2], B: [-6.6, 9.6], C: [-7.6, 2.2], D: [1.6, 5.6] };
+  const svg = camMap(cols.map(([n]) => camPin(at[n], n, n === 'A')).join(''), '0 0 656 640', _('Camera spots', '鏡頭位置'));
+  const cell = (t, c) => t === 'basic' && c === 'spots' ? _('Estimate', '可推估') : TIER[t].includes(c) ? '<svg viewBox="0 0 20 20" role="img" aria-label="' + _('Yes', '可以') + '"><path d="M4 10.5l4 4 8-9"/></svg>' : '<span class="mut">–</span>';
+  return `<div class="guide"><div>${svg}</div><div><table><thead><tr><th></th>${cols.map(c => `<th>${c[0]}<br><span>${_(...c[1])}</span></th>`).join('')}</tr></thead><tbody>${Object.entries(CAN).map(([c, n]) => `<tr><td>${_(...n)}</td>${cols.map(q => `<td>${cell(q[2], c)}</td>`).join('')}</tr>`).join('')}</tbody></table><p class="mut sm" style="margin-top:12px">${_('Too close also misses some shots, because high arcs leave the frame. The camera checks its spot before you start and shows what it can track. If it can’t measure where you shoot from, you can choose to have it estimated.', '太近時高弧度的球會飛出畫面，有些球會漏掉。開始前，鏡頭會先檢查位置並告訴你測得到什麼。測不到出手位置時，可以選擇用推估的。')}</p></div></div>`;
+}

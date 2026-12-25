@@ -1,0 +1,95 @@
+// 資料：先存這台裝置 (localStorage)，登入時同步到帳號的私人區；影片只留在這台裝置 (IndexedDB)
+const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const Store = (() => {
+  const get = (k, d) => { try { return JSON.parse(localStorage.getItem('hh:' + k)) ?? d; } catch { return d; } };
+  const put = (k, v) => { try { localStorage.setItem('hh:' + k, JSON.stringify(v)); return true; } catch { return false; } };
+  const cfg0 = { up: 0, players: [{ id: 'me', name: '我', hand: 'r' }], custom: [], lang: 'en', guided: false, court: 'fiba', net: true, sound: true, player: 'me' };
+  const old = { 綜合投籃: 'mix', 自由投籃: 'mix', 環繞投籃: 'mix', 罰球: 'ft', 三分球: '3pt', 中距離: 'mid', 上籃: 'rim', 籃下: 'rim' };
+  const norm = s => { if (old[s.drill]) s.drill = old[s.drill]; return s; };
+  const S = { cfg: { ...cfg0, ...get('cfg', {}) }, all: get('sessions', {}), on: () => {}, cloud: false };
+  Object.values(S.all).forEach(norm);
+  let col = null, timers = {}, busy = {};
+  const dirty = new Set(get('dirty', [])), dead = new Set(get('dead', []));
+  const local = () => { put('sessions', S.all); put('dirty', [...dirty]); put('dead', [...dead]); };
+  async function push(id) {
+    if (!col) return; if (busy[id]) { clearTimeout(timers[id]); timers[id] = setTimeout(push, 800, id); return; }
+    busy[id] = 1;
+    try {
+      if (dead.has(id)) { await col.doc(id).delete(); dead.delete(id); }
+      else if (dirty.has(id)) { const v = id === 'cfg' ? S.cfg : S.all[id]; if (v) { const up = v.up; await col.doc(id).set(JSON.parse(JSON.stringify(v))); if (v.up === up) dirty.delete(id); } else dirty.delete(id); }
+      put('dirty', [...dirty]); put('dead', [...dead]);
+    } catch (e) { console.warn('sync', e?.code || e); }
+    busy[id] = 0;
+  }
+  const later = id => { clearTimeout(timers[id]); timers[id] = setTimeout(push, 1200, id); };
+  S.save = s => { s.up = Date.now(); S.all[s.id] = s; dirty.add(s.id); local(); later(s.id); };
+  S.saveCfg = () => { S.cfg.up = Date.now(); put('cfg', S.cfg); dirty.add('cfg'); put('dirty', [...dirty]); later('cfg'); };
+  S.remove = id => { delete S.all[id]; dirty.delete(id); dead.add(id); local(); later(id); Clips.remove(id); };
+  S.list = () => Object.values(S.all).filter(s => s.shots.length).sort((a, b) => b.start - a.start);
+  // 備份：匯出成一個檔案，在另一台裝置或新網站匯入。匯入的檔案不可信，逐欄檢查後才收
+  S.dump = () => JSON.stringify({ app: 'hothand', v: 1, at: Date.now(), cfg: S.cfg, sessions: Object.values(S.all).filter(s => s.shots.length) });
+  const num = v => typeof v === 'number' && isFinite(v), str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '', okId = v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v) && !(v in {}), list = v => Array.isArray(v) ? v : [];
+  const clean = s => {
+    if (!s || !okId(s.id) || !num(s.start)) return null;
+    const shots = list(s.shots).slice(0, 5000).filter(q => q && num(q.t)).map(q => {
+      const o = { m: q.m ? 1 : 0, c: num(q.c) ? q.c : 1 }; for (const k of 'txygapjdvrkeh') if (num(q[k])) o[k] = q[k];
+      if (o.x == null || o.y == null) delete o.x, delete o.y; for (const k of ['l', 'o']) if (list(q[k]).length && q[k].every(num)) o[k] = q[k].slice(0, 400); return o;
+    });
+    if (!shots.length) return null;
+    const v = s.view, o = { id: s.id, start: s.start, secs: num(s.secs) ? s.secs : 0, up: num(s.up) ? s.up : s.start, drill: str(s.drill, 24) || 'mix', auto: s.auto ? 1 : 0, player: okId(s.player) ? s.player : 'me', place: str(s.place, 60), tags: list(s.tags).filter(t => typeof t === 'string').slice(0, 20).map(t => t.slice(0, 30)), note: str(s.note, 500), src: str(s.src, 10), court: s.court === 'nba' ? 'nba' : 'fiba', shots };
+    if (['full', 'wing', 'spots', 'est', 'basic'].includes(s.tier)) o.tier = s.tier; if (v && ['cx', 'cy', 'r', 'a'].every(k => num(v[k]))) o.view = { cx: v.cx, cy: v.cy, r: v.r, a: v.a }; return norm(o);
+  };
+  S.restore = text => {
+    const d = JSON.parse(text); if (d?.app !== 'hothand' || !Array.isArray(d.sessions)) throw new Error('format');
+    let n = 0; for (const s of d.sessions.map(clean)) if (s && (!S.all[s.id] || s.up > S.all[s.id].up)) { S.all[s.id] = s; dead.delete(s.id); dirty.add(s.id); later(s.id); n++; }
+    const have = new Set(S.cfg.players.map(p => p.id)), first = !S.list().some(s => !d.sessions.some(q => q?.id === s.id));
+    for (const p of list(d.cfg?.players)) if (p && okId(p.id)) {
+      const q = { id: p.id, name: str(p.name, 20) || '?', hand: p.hand === 'l' ? 'l' : 'r' };
+      if (!have.has(q.id)) S.cfg.players.push(q); else if (first) Object.assign(S.cfg.players.find(z => z.id === q.id), q);
+    }
+    for (const c of list(d.cfg?.custom)) if (typeof c === 'string' && c.trim() && !S.cfg.custom.includes(c.slice(0, 24))) S.cfg.custom.push(c.slice(0, 24));
+    if (first && d.cfg) { if (COURTS[d.cfg.court]) S.cfg.court = d.cfg.court; if (d.cfg.lang === 'zh' || d.cfg.lang === 'en') S.cfg.lang = d.cfg.lang; S.cfg.net = d.cfg.net !== false; }
+    if (!put('sessions', S.all)) throw new Error('full'); local(); S.saveCfg(); return n;
+  };
+  S.sync = async () => {
+    try {
+      const [db, user] = await Promise.all([claude.use('db'), claude.use('user')]); if (!db || !user) return;
+      const id = await user.id(); if (!id) return;
+      col = db.collection('data/users/' + id);
+      col.onSnapshot(q => {
+        const seen = new Set(); let ch = false;
+        for (const d of q.docs) {
+          const v = d.data(); seen.add(d.id);
+          if (d.id === 'cfg') { if (v.up > S.cfg.up) { S.cfg = { ...cfg0, ...JSON.parse(JSON.stringify(v)) }; put('cfg', S.cfg); ch = true; } continue; }
+          if (dead.has(d.id) || !Array.isArray(v.shots)) continue;
+          if (!S.all[d.id] || v.up > S.all[d.id].up) { S.all[d.id] = norm(JSON.parse(JSON.stringify(v))); ch = true; }
+        }
+        if (!q.metadata?.fromCache) for (const k in S.all) if (!seen.has(k) && !dirty.has(k)) { delete S.all[k]; ch = true; } // 其他裝置刪掉的
+        if (!S.cloud) { S.cloud = true; for (const k of [...dirty, ...dead]) later(k); ch = true; }
+        if (ch) { local(); S.on(); }
+      }, e => console.warn('db', e?.code || e));
+    } catch (e) { console.warn('db', e); }
+  };
+  return S;
+})();
+
+const Clips = (() => {
+  let db = null;
+  const open = () => db ||= new Promise((ok, no) => { const r = indexedDB.open('hothand', 1); r.onupgradeneeded = () => r.result.createObjectStore('v'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  const tx = async (m, f) => { const d = await open(); return new Promise((ok, no) => { const t = d.transaction('v', m), r = f(t.objectStore('v')); t.oncomplete = () => ok(r?.result); t.onerror = t.onabort = () => no(t.error); }); };
+  const range = id => IDBKeyRange.bound(id + ':', id + ':\uffff');
+  return {
+    add: (id, n, blob) => tx('readwrite', s => s.put(blob, id + ':' + String(n).padStart(5, '0'))),
+    thumb: (id, url) => tx('readwrite', s => s.put(url, 't' + id)),
+    getThumb: id => tx('readonly', s => s.get('t' + id)).catch(() => null),
+    get: async id => { const a = await tx('readonly', s => s.getAll(range(id))).catch(() => []); return a?.length ? new Blob(a, { type: a[0].type }) : null; },
+    has: async id => (await tx('readonly', s => s.count(range(id))).catch(() => 0)) > 0,
+    remove: id => tx('readwrite', s => { s.delete('t' + id); return s.delete(range(id)); }).catch(() => {}),
+    clear: () => tx('readwrite', s => s.clear()),
+  };
+})();
+
+// 介面語言：英文為主，可切換中文
+const _ = (en, zh) => Store.cfg.lang === 'zh' ? zh : en;
+const DRILLS = { mix: ['Mixed shooting', '綜合投籃'], ft: ['Free throws', '罰球'], '3pt': ['Three-pointers', '三分球'], mid: ['Mid-range', '中距離'], rim: ['At the rim', '籃下'] };
+const dname = d => DRILLS[d] ? _(...DRILLS[d]) : d;

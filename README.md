@@ -1,0 +1,11 @@
+# hothand
+
+Basketball shot tracker that runs in the browser. Point your phone at the hoop and it counts makes and misses, draws the ball path, and builds a shot map and heat zones.
+
+- No account. Stats and videos stay in your browser. Use **Me > Export backup** to move stats to another device.
+- Live camera needs HTTPS and works best in Safari or Chrome on a phone. You can also import a video.
+- Plain static files, no build step. Serve this folder from any HTTPS host.
+
+投籃紀錄網站：用手機對著籃框，自動判斷命中和沒進，產生軌跡、投籃點和熱區。不用帳號，數據和影片只存在你的瀏覽器裡。
+
+Uses [TensorFlow.js](https://github.com/tensorflow/tfjs) and the MoveNet Lightning model, both by Google under the Apache License 2.0.
