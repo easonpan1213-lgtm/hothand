@@ -10,6 +10,7 @@ Basketball shot tracker that runs in the browser. Point your phone at the hoop a
 - Every camera session keeps its video on the device, even when no hoop or shot was found. Open the workout to save, send or re-analyse it.
 - Save the full video, every shot, only makes or only misses, with or without the ball path line (`film.js`). Clips are cut on the device with WebCodecs (iOS 16.4 or later).
 - **Export report** on a workout turns it into one tall picture (`report.js`), ready to save to Photos or send. It is drawn on the device.
+- **Finale.** When a workout ends, a 3D model takes one shot while the camera runs from head to toe, and the numbers from that workout appear on the body and the ball path (`finale.js`). The knee, elbow, jump, ball peak and entry angle follow what was measured. Anything that wasn't measured is left out. It can be saved as a vertical video.
 - Plain static files, no build step. Serve this folder from any HTTPS host.
 
 投籃紀錄網站：用手機對著籃框，自動判斷命中和沒進，產生軌跡、投籃點和熱區。不用帳號，數據和影片只存在你的瀏覽器裡。
@@ -19,3 +20,5 @@ Uses [TensorFlow.js](https://github.com/tensorflow/tfjs) and the MoveNet Lightni
 `qr.js` bundles [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT) and [jsQR](https://github.com/cozmo/jsQR) (Apache License 2.0).
 
 `mediabunny.js` bundles [Mediabunny](https://github.com/Vanilagy/mediabunny) 1.66.8, unmodified (Mozilla Public License 2.0).
+
+`three.min.js` bundles the parts of [three.js](https://github.com/mrdoob/three.js) r188 that the finale uses (MIT). `player.bin` is the 3D model, made from the [MakeHuman](http://www.makehumancommunity.org) base body and shoes, released as CC0. Its kit, head and colours were made for this site.
