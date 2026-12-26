@@ -66,20 +66,24 @@ const Form = (() => {
   }
   // file：每一格都要看，跟不上就讓影片等；現場則先看最新的一格，投完再把漏掉的補看
   function tracker({ el, file, right, shot, hold = () => {} }) {
-    const K = { box: null, last: null, frames: [], done: -9, size: 0, right }, pool = []; let busy = 0, probe = null, miss = 0, dead = false, scan = null;
+    const K = { box: null, last: null, frames: [], done: -9, size: 0, right }, pool = []; let busy = 0, probe = null, miss = 0, dead = false, scan = -9;
     const dim = () => [el.videoWidth, el.videoHeight];
-    const cut = b => { const cv = pool.pop() || Object.assign(document.createElement('canvas'), { width: SZ, height: SZ }), c = cv.getContext('2d', { willReadFrequently: true }); c.fillStyle = '#000'; c.fillRect(0, 0, SZ, SZ); c.drawImage(el, b.x, b.y, b.s, b.s, 0, 0, SZ, SZ); return cv; };
+    // src：自己解碼的影格 { f, r }，沒有就從正在播的畫面裁
+    const cut = (b, src) => {
+      const cv = pool.pop() || Object.assign(document.createElement('canvas'), { width: SZ, height: SZ }), c = cv.getContext('2d', { willReadFrequently: true }); c.fillStyle = '#000'; c.fillRect(0, 0, SZ, SZ);
+      if (src) { c.save(); c.scale(SZ / b.s, SZ / b.s); c.translate(-b.x, -b.y); Engine.paint(c, src.f, src.r, ...dim()); c.restore(); } else c.drawImage(el, b.x, b.y, b.s, b.s, 0, 0, SZ, SZ); return cv;
+    };
     // 還沒找到人：整個畫面分幾塊各看一次，挑最大的那個
-    async function look(pt) {
+    async function look(pt, src) {
       if (probe || !Pose.ready) return; probe = 1; const [w, h] = dim(), m = Math.min(w, h), n = Math.max(1, Math.ceil((Math.max(w, h) / m - 1) / .4) + 1), wins = [];
       if (pt) for (const k of [.45, .75]) wins.push({ x: pt[0] - m * k / 2, y: pt[1] - m * k / 2, s: m * k }); else for (let i = 0; i < n; i++) { const o = n > 1 ? (Math.max(w, h) - m) * i / (n - 1) : 0; wins.push({ x: w > h ? o : 0, y: w > h ? 0 : o, s: m }); }
-      const all = wins.map(b => [b, cut(b)]); let best = null;
+      const all = wins.map(b => [b, cut(b, src)]); let best = null;
       for (const [b, cv] of all) { try { const q = around(await Pose.points(cv), b); if (q) { const score = pt ? -Math.hypot(q.x + q.s / 2 - pt[0], q.y + q.s / 2 - pt[1]) : q.s; if (!best || score > best[0]) best = [score, q]; } } catch (e) { console.warn('look', e); } pool.push(cv); }
       if (best && !dead) { K.box = best[1]; miss = 0; } probe = null; return !!best;
     }
     function frame(t) {
       if (dead || !Pose.ready || !el.videoWidth) return; const F = K.frames;
-      if (!K.box) { if (file) { hold(true); look().then(() => hold(false)); } else if (!scan || t - scan > .3) { scan = t; look(); } return; }
+      if (!K.box) { if (file) { hold(true); look().then(() => hold(false)); } else if (t - scan > .3) { scan = t; look(); } return; }
       if (F.length && t - F.at(-1).t < .026) return; F.push({ t, b: { ...K.box }, cv: cut(K.box) });
       while (F.length && F[0].t < t - 6) { const f = F.shift(); if (f.cv && !f.go) pool.push(f.cv); }
       if (file && K.wait > 10) hold(true); pump();
@@ -89,15 +93,26 @@ const Form = (() => {
       const F = K.frames; if (file) return F.find(todo); const n = F.at(-1); if (n && todo(n)) return n;
       return K.fill && F.find(f => todo(f) && f.t > K.fill[0] && f.t < K.fill[1]);
     }
+    // 一格的骨架算好了：記下來，把框移到人現在的位置
+    function take(f, p) {
+      const q = around(p, f.b), old = K.box; pool.push(f.cv); f.cv = null; f.go = 0;
+      if (q) f.p = p.map(z => [f.b.x + z[0] * f.b.s, f.b.y + z[1] * f.b.s, z[2]]);
+      if (!K.last || f.t >= K.last.t) {
+        if (q && !(old && Math.hypot(q.x + q.s / 2 - old.x - old.s / 2, q.y + q.s / 2 - old.y - old.s / 2) > old.s * .45)) { K.box = q; K.last = f; miss = 0; } else { f.p = null; if (++miss > 8) { K.box = null; miss = 0; } }
+      }
+      check();
+    }
+    // 自己解碼的影片照順序看：這一格的框固定用前兩格算出來的，不管電腦快或慢，每次結果都一樣
+    let one = null, two = null; async function step(t, src) { // one、two：前一格、前兩格算完時的框
+      let b = await (two || one); if (dead) return; const F = K.frames;
+      if (!b) { await one; one = two = null; while (probe) await new Promise(r => setTimeout(r, 10)); if (!K.box && !(t - scan < .15)) { scan = t; await look(null, src); } b = K.box; if (!b || dead) return; }
+      const f = { t, b: { ...b }, cv: cut(b, src), go: 1 }, was = one; F.push(f); while (F[0].t < t - 6) F.shift(); two = one;
+      one = Promise.all([Pose.points(f.cv).catch(e => { console.warn('form', e); return null; }), was]).then(([p]) => { if (p) take(f, p); else f.cv = null; return K.box; });
+    }
     async function pump() {
       if (busy > (file ? 1 : 0) || dead) return; const f = pick(); if (!f) return; busy++; f.go = 1;
       try {
-        const p = await Pose.points(f.cv), q = around(p, f.b), old = K.box; pool.push(f.cv); f.cv = null; f.go = 0;
-        if (q) f.p = p.map(z => [f.b.x + z[0] * f.b.s, f.b.y + z[1] * f.b.s, z[2]]);
-        if (!K.last || f.t >= K.last.t) {
-          if (q && !(old && Math.hypot(q.x + q.s / 2 - old.x - old.s / 2, q.y + q.s / 2 - old.y - old.s / 2) > old.s * .45)) { K.box = q; K.last = f; miss = 0; } else { f.p = null; if (++miss > 8) { K.box = null; miss = 0; } }
-        }
-        check();
+        take(f, await Pose.points(f.cv));
       } catch (e) { console.warn('form', e); f.cv = null; } busy--; if (file && K.wait < 4) hold(false); pump();
     }
     function check(end) {
@@ -111,7 +126,7 @@ const Form = (() => {
       if (end) check(true);
     }
     Object.defineProperty(K, 'wait', { get: () => K.frames.filter(f => f.cv).length });
-    Object.assign(K, { frame, look, async end() { for (let i = 0; i < 400 && K.frames.some(f => f.cv && (file || K.fill && f.t > K.fill[0])); i++) { pump(); await new Promise(r => setTimeout(r, 25)); } check(true); dead = true; }, stop() { dead = true; } }); return K;
+    Object.assign(K, { frame, look, step, async end() { await one; for (let i = 0; i < 400 && K.frames.some(f => f.cv && (file || K.fill && f.t > K.fill[0])); i++) { pump(); await new Promise(r => setTimeout(r, 25)); } check(true); dead = true; }, stop() { dead = true; } }); return K;
   }
 
   // ================= 存檔 =================
@@ -147,7 +162,7 @@ const Form = (() => {
   const ITEMS = () => [
     { k: 'k', name: _('Knee bend', '膝蓋彎曲'), un: '°', noise: 7, tip: _('At the lowest point. 0° is a straight leg', '蹲到最低時彎多少，腿打直是 0°') },
     { k: 'e', name: _('Elbow before release', '出手前手肘'), un: '°', noise: 9, tip: _('Tightest elbow angle while the ball is up', '舉球時手肘彎得最多的角度') },
-    { k: 'x', name: _('Elbow after release', '出手後手肘'), un: '°', noise: 7, tip: _('180° is a fully straight arm', '手臂完全打直是 180°') },
+    { k: 'x', name: _('Elbow after release', '出手後手肘'), un: '°', noise: 14, tip: _('180° is a fully straight arm', '手臂完全打直是 180°') },
     { k: 'l', name: _('Body lean', '身體傾斜'), un: '°', noise: 4, tip: _('At release. Plus is forward, minus is back', '出手瞬間，正數往前、負數往後') },
     { k: 'r', name: _('Release time', '出手時間'), un: _(' s', ' 秒'), fix: 2, noise: .09, tip: _('From the lowest hand position to release', '手在最低點到球離手') },
     { k: 'h', name: _('Follow-through', '出手後停留'), un: _(' s', ' 秒'), fix: 1, noise: .3, tip: _('How long your hand stays up at head height, up to 1.5 s', '手停在頭的高度多久，最多算到 1.5 秒') },
@@ -196,6 +211,7 @@ const Form = (() => {
     else {
       a.file = file; v.src = a.url = URL.createObjectURL(file); const ok = await new Promise(r => { v.onloadeddata = () => r(1); v.onerror = () => r(0); v.load(); }); if (A !== a) return;
       if (!ok) { close(); return toast(_('This video format can’t be played. Use MP4 or MOV.', '這個影片格式無法播放，請改用 MP4 或 MOV。')); }
+      await new Promise(r => { v.onseeked = r; setTimeout(r, 1500); v.currentTime = .01; }); const reel = await Reel.open(file, v); if (A !== a) return reel?.close(); a.reel = reel;
     }
     const up = await pose; if (A !== a) return; if (!up) { close(); return toast(_('Form analysis couldn’t load. Check your connection and try again.', '姿勢分析載入失敗，請檢查網路再試一次。')); }
     say(''); if (src === 'file') { a.asp = v.videoWidth / v.videoHeight; a.K = track(a, v); begin(); } loop(a, v);
@@ -211,19 +227,27 @@ const Form = (() => {
   const fit = (w, h, asp) => w / h > asp ? [(w - h * asp) / 2, 0, h * asp, h] : [0, (h - w / asp) / 2, w, w / asp];
   function begin() {
     const a = A; if (!a) return; if (a.src === 'camera') { a.rec = record(a.ms, a.s.id); a.t0 = a.rec?.t ?? performance.now() / 1000; a.K.done = a.t0; E('#fFlip').hidden = true; navigator.storage?.persist?.().catch(() => {}); thumb(a); }
-    else { const v = E('#vid'); a.t0 = 0; v.onended = finish; v.play().catch(() => {}); }
+    else { const v = E('#vid'); a.t0 = 0; v.onended = finish; if (a.reel) a.fed = feed(a, v); v.play().catch(() => {}); }
     a.run = true; E('#live').classList.add('rec'); E('#fReady').hidden = true; E('#fRun').hidden = E('#bEnd').hidden = false; E('#fX').hidden = a.src === 'camera';
   }
   function thumb(a) { const v = E('#vid'), c = document.createElement('canvas'); c.width = 344; c.height = Math.round(344 * v.videoHeight / v.videoWidth) || 194; c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); Clips.thumb(a.s.id, c.toDataURL('image/jpeg', .7)).catch(() => {}); }
+  // 匯入的影片自己一格一格解碼，畫面播到哪裡就看到哪裡
+  async function feed(a, v) {
+    let at = 0; const on = () => A === a && a.reel, to = () => a.ending ? a.until : v.ended ? 1e9 : v.currentTime + .05;
+    try {
+      for await (const q of a.reel.from(0)) try { while (on() && q.t > to()) { if (a.ending) return; await new Promise(r => setTimeout(r, 6)); } if (!on()) return; await a.K.step(q.t, q); a.at = at = q.t; a.fedT = performance.now(); } finally { q.f.close(); }
+    } catch (e) { if (on()) unreel(a, v, e, at); }
+  }
+  function unreel(a, v, e, t) { console.warn('reel', e); a.reel?.close(); a.reel = a.fed = null; if (a.ending) return; a.pt = null; v.currentTime = t; v.play().catch(() => {}); }
   function loop(a, v) {
     const on = (now, m) => {
-      if (A !== a || a.ending) return; const t = a.src === 'file' ? m.mediaTime : (m.captureTime > now - 500 && m.captureTime <= now + 50 ? m.captureTime : now) / 1000; a.now = t; a.asp = v.videoWidth / v.videoHeight;
+      if (A !== a || a.ending) return; const t = a.src === 'file' ? m.mediaTime : (m.captureTime > now - 500 && m.captureTime <= now + 50 ? m.captureTime : now) / 1000; a.now = t; a.asp = v.videoWidth / v.videoHeight; if (a.reel) { draw(a, v); return next(); }
       if (a.src === 'file' && a.pt != null && t > a.pt) { // 畫面播得比看得快就會漏格：漏了就放慢，一陣子沒漏再加快
         const d = t - a.pt; a.gap = Math.min(a.gap || 1, Math.max(.008, d)); if (d > Math.max(.026, a.gap) * 1.7 && d < .5) { v.playbackRate = Math.max(.2, v.playbackRate * .8); a.ok = 0; } else if (++a.ok > 60 && v.playbackRate < 1) { v.playbackRate = Math.min(1, v.playbackRate * 1.2); a.ok = 0; }
       } a.pt = t;
       if (a.src === 'camera' && !a.run) a.K.done = t; a.K.frame(t); draw(a, v); next();
     }, next = () => v.requestVideoFrameCallback ? v.requestVideoFrameCallback(on) : requestAnimationFrame(n => { if (A !== a) return; if (v.currentTime === a.ct) return next(); a.ct = v.currentTime; on(n, { mediaTime: v.currentTime }); });
-    next(); a.tick = setInterval(() => { if (A === a) check(a, v); }, 500);
+    next(); a.tick = setInterval(() => { if (A !== a) return; if (a.reel && a.run && !a.ending) { const lag = v.currentTime - (a.at || 0); if (lag > .3 && performance.now() - (a.fedT ||= performance.now()) > 8000) unreel(a, v, 'stuck', a.at || 0); else Reel.pace(v, a, lag); } if (a.beat = !a.beat) check(a, v); }, 250);
   }
   function draw(a, v) {
     const cv = E('#ov'); if (!cv) return; const d = Math.min(2, devicePixelRatio || 1), w = cv.clientWidth, h = cv.clientHeight; if (cv.width !== Math.round(w * d) || cv.height !== Math.round(h * d)) { cv.width = Math.round(w * d); cv.height = Math.round(h * d); }
@@ -246,14 +270,14 @@ const Form = (() => {
     if (Store.cfg.sound && a.audio && a.src === 'camera') { const o = a.audio.createOscillator(), g = a.audio.createGain(), T = a.audio.currentTime; o.type = 'triangle'; o.frequency.value = 880; g.gain.setValueAtTime(.4, T); g.gain.exponentialRampToValueAtTime(.001, T + .2); o.connect(g).connect(a.audio.destination); o.start(T); o.stop(T + .21); }
   }
   async function finish() {
-    const a = A; if (!a || a.ending) return; a.ending = true; const v = E('#vid'), s = a.s; say(_('Finishing up…', '正在看完最後幾格…')); E('#bEnd').disabled = true; if (a.src === 'file') v.pause();
+    const a = A; if (!a || a.ending) return; a.ending = true; const v = E('#vid'), s = a.s; say(_('Finishing up…', '正在看完最後幾格…')); E('#bEnd').disabled = true; if (a.src === 'file') { a.until = v.ended ? 1e9 : v.currentTime; v.pause(); } if (a.fed) await Promise.race([a.fed, new Promise(r => setTimeout(r, 30000))]);
     if (a.K) await a.K.end(); await a.rec?.stop(); s.secs = Math.max(1, Math.round(a.src === 'file' ? v.currentTime : performance.now() / 1000 - a.t0)); s.asp = +(v.videoWidth / v.videoHeight).toFixed(4) || 16 / 9;
     if (!s.shots.length && a.src === 'file') { close(); return toast(a.old ? _('Still no shots found. Your video is still saved.', '還是沒有找到投籃動作。影片還在，沒有被刪掉。') : _('No shooting motion found. Use a video filmed from the side with the whole body in frame.', '沒有找到投籃動作。請用從側面拍、全身入鏡的影片。')); }
     if (a.src === 'file') { delete s.dt; if (a.old) await Clips.remove(s.id + 'p'); await Promise.all(a.puts.map(p => Clips.add(s.id + 'p', ...p).catch(() => {}))); if (!a.old) { await Clips.add(s.id, 0, a.file).catch(() => toast(_('The video is too big for this device to keep. Your numbers are saved.', '影片太大，這台裝置存不下。數據已經存好了。'))); v.currentTime = Math.max(0, s.shots[0].t); await new Promise(r => { v.onseeked = r; setTimeout(r, 1500); }); thumb(a); } }
     else if (!s.shots.length && s.secs < 5) { Clips.remove(s.id); close(); return; }
     s.shots.sort((x, y) => x.t - y.t); save(s); close(); if (location.hash === '#' + s.id) route(); else location.hash = s.id;
   }
-  function close() { const a = A; if (!a) return; A = null; a.K?.stop(); clearInterval(a.tick); a.ms?.getTracks().forEach(t => t.stop()); a.wake?.release?.(); a.audio?.close?.(); a.rec?.stop(); if (a.run && !a.ending && !a.s.shots.length && a.src === 'camera') Clips.remove(a.s.id); if (a.url) URL.revokeObjectURL(a.url); const el = E('#live'); el.hidden = true; el.innerHTML = ''; el.className = ''; document.body.style.overflow = ''; }
+  function close() { const a = A; if (!a) return; A = null; a.K?.stop(); clearInterval(a.tick); a.reel?.close(); a.ms?.getTracks().forEach(t => t.stop()); a.wake?.release?.(); a.audio?.close?.(); a.rec?.stop(); if (a.run && !a.ending && !a.s.shots.length && a.src === 'camera') Clips.remove(a.s.id); if (a.url) URL.revokeObjectURL(a.url); const el = E('#live'); el.hidden = true; el.innerHTML = ''; el.className = ''; document.body.style.overflow = ''; }
 
   // ================= 雙裝置：第二台把每一球的動作存下來，進沒進由第一台告訴它 =================
   const side = (() => {

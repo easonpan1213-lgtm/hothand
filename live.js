@@ -50,7 +50,7 @@ const Live = (() => {
   function tick() {
     const n = performance.now(); const film = L.src === 'camera' && L.step === 'find' && L.rec?.state === 'recording'; if ((L.run || film) && L.src !== 'file') L.secs += (n - L.last) / 1000; L.last = n; $('#clock').textContent = clock(L.secs); $('#live').classList.toggle('rec', L.run || film);
     if (L.s.rec && n - (L.kept || 0) > 15000) { L.kept = n; keep(true); } // 網頁突然被關掉也留得住這次練習
-    if (L.reel) keepUp(); if (L.src !== 'manual') draw(); Coach.tick(L);
+    if (L.reel) keepUp(); if (L.src !== 'manual') draw(); if (L.src === 'camera') retry(); Coach.tick(L);
   }
   function pause(on) {
     L.run = !on; if (L.src === 'camera' && !L.side) Duo.run(!on); $('#bPause').textContent = on ? _('Resume', '繼續') : _('Pause', '暫停');
@@ -112,7 +112,7 @@ const Live = (() => {
 
   // ---- 自動對準：找籃框，再讓球場線貼合地上的白線 ----
   function find(t, at) { // at：匯入的影片從哪個時間開始重找，沒給就是看到的地方
-    L.step = 'find'; L.run = false; L.tries = 0; L.seen = []; L.spotted = L.maybe = null; L.rim = L.lane = null; L.det = null; $('#calBox').hidden = true; if (!L.side) $('#readyBox').hidden = true; $('#runBox').hidden = !L.began; $('#bCal').hidden = true;
+    L.step = 'find'; L.run = false; L.tries = 0; L.seen = []; L.spotted = L.maybe = null; L.asks = L.askAt = 0; L.rim = L.lane = null; L.det = null; $('#calBox').hidden = true; if (!L.side) $('#readyBox').hidden = true; $('#runBox').hidden = !L.began; $('#bCal').hidden = true;
     if (L.src === 'file' && L.began) { $('#vid').pause(); L.at = at ?? L.secs; }
     say(t || _('Looking for the hoop…', '正在找籃框…')); clearTimeout(L.ft); L.ft = setTimeout(seek, L.src === 'camera' ? 700 : L.began ? 250 : 60);
   }
@@ -151,6 +151,17 @@ const Live = (() => {
     if (L.src === 'file' && !L.began) {
       if (!Pose.ready) { say(_('Preparing form analysis…', '準備姿勢分析中…')); await Promise.race([Pose.load().catch(() => {}), new Promise(r => setTimeout(r, 15000))]); } }
     if (L !== l || l.step !== 'ready') return; if (L.began) return startRun(); ready();
+  }
+  // 開始時對不到球場線，常常只是有人擋住：在背景每隔幾秒再看一次，連續兩次算出同一個位置就升級，之後的球就有投籃點
+  function retry() {
+    const l = L, n = performance.now(), fit = () => L === l && l.tier === 'basic' && !l.est && !l.ending && !l.side && !Duo.on && (l.step === 'ready' && $('#dlg')?.open !== true || l.step === 'run' && l.run && !l.det.busy);
+    if (!fit() || l.asking || n < (l.askAt || 0)) return; l.asks = (l.asks || 0) + 1; l.askAt = n + (l.asks < 15 ? 2000 : 15000); if (l.asks > 60) return;
+    const [px, W, H] = grab(), id = l.step + (l.run_ || 0); l.asking = true;
+    Engine.line(px, W, H, plan()).then(r => {
+      l.asking = false; if (!r?.a?.good || !fit() || id !== l.step + (l.run_ || 0)) return; const c = r.a.cam, p = l.spotted, [ox, oy] = l.step === 'run' ? off() : [0, 0], at = q => [(q[0][0] + q[1][0]) / 2 / W, (q[0][1] + q[1][1]) / 2 / H], [x, y] = at(r.f.rim), [u, v] = at(l.rim.map(z => [z[0] * W, z[1] * H]));
+      l.spotted = c; if (Math.hypot(x - u - ox, (y - v - oy) / l.asp) > .02 || !p || Math.hypot(p[0] - c[0], p[1] - c[1]) > .8) return;
+      const run = l.step === 'run'; lock(r.f, r.a, W, H); if (run) say(_('Court lines found. Shot spots are on from here.', '對到球場線了，接下來的球都有投籃點。'));
+    }, e => { l.asking = false; l.askAt = n + 1e9; console.warn('line', e); });
   }
   // 測不到站位時，使用者可以選擇推估：先告訴我們鏡頭大概在哪裡
   function guess(spot) {
@@ -197,26 +208,12 @@ const Live = (() => {
     $('#rGo').onclick = startRun; if ($('#rDuo')) $('#rDuo').onclick = Duo.pair; if ($('#rEst')) $('#rEst').onclick = askSpot; if ($('#rNo')) $('#rNo').onclick = () => { L.est = L.cam = null; L.tier = 'basic'; ready(); };
     $('#rRe').onclick = () => find(); $('#rFix').onclick = () => { L.step = 'rim'; calUI(); }; draw();
   }
-  // 先用設定的球場尺寸對準地上的線，對不上再試別種。開始記錄後就不再換。
-  // 梯形和長方形的禁區、不同大小的三分線，從低角度看很像，所以對上了也要在同一個鏡頭位置拿另一種來比，留下比較貼合的
-  function align(px, W, H, rim, near) {
-    const own = L.s.court, all = (L.src === 'file' ? ['fiba', 'old', 'nba', 'hs'] : ['fiba', 'old', 'nba']).filter(k => k !== own);
-    const go = (k, at) => { const a = Vision.alignCourt(px, W, H, rim, COURTS[k], at); return a && { ...a, court: k }; }, a = go(own, near); if (near || L.began) return a;
-    if (a?.good) { // 看不到三分弧時分不出三分線大小，要明顯比較貼合才換；禁區形狀不同就容易分辨
-      const less = k => !COURTS[k].foot === !COURTS[own].foot ? .07 : .03; let p = a, top = a.rate;
-      for (const k of all) { const b = go(k, a.cam); if (b && b.rate - less(k) > top) { p = b; top = b.rate - less(k); } } return p;
-    }
-    for (const k of all) {
-      const b = go(k); if (!b?.good || b.rate < Math.max(.6, (a?.rate || 0) + .05)) continue;
-      const c = go(own, b.cam); return c && c.rate > b.rate - .05 ? { ...c, good: true } : b;
-    }
-    return a;
-  }
-  const near = f => { const m = L.maybe, c = f.rim[0]; if (m && Math.hypot(m.x - c[0], m.y - c[1]) < 10) m.n++; else L.maybe = { x: c[0], y: c[1], n: 1 }; return true; };
+  const plan = near => ({ courts: COURTS, own: L.s.court, all: L.src === 'file' ? ['fiba', 'old', 'nba', 'hs'] : ['fiba', 'old', 'nba'], near, one: L.began && L.s.shots.length > 0 }); // 記到球之後就不再換球場尺寸
+  const align = (px, W, H, rim, near) => Vision.pickCourt(px, W, H, rim, plan(near));
   async function seek() {
     if (!L || L.step !== 'find') return; const l = L, again = ms => { l.ft = setTimeout(seek, ms); }; L.tries++;
     if (L.src === 'demo') L.gym.step(.2); // 示範的人先走動一下
-    if (L.src === 'file' && (L.tries > 1 || L.began)) { const v = $('#vid'); L.at = L.began ? Math.min(v.duration - .05, L.at + (L.tries > 1 ? .1 : 0)) : Math.min(v.duration - .1, L.tries * .6); await new Promise(r => { v.onseeked = r; setTimeout(r, 1500); v.currentTime = L.at; }); // 等畫面真的跳到那一格再看
+    if (L.src === 'file' && (L.tries > 1 || L.began)) { const v = $('#vid'); L.at = L.began ? Math.min(v.duration - .05, L.at + (L.tries > 1 ? .1 : 0)) : Math.min(v.duration - .1, L.tries < 5 ? L.tries * .6 : 3 + (L.tries - 4) ** 2 * 1.2); await new Promise(r => { v.onseeked = r; setTimeout(r, 1500); v.currentTime = L.at; }); // 等畫面真的跳到那一格再看
       if (L !== l || l.step !== 'find') return; }
     const [px, W, H] = grab(), f = Vision.findHoop(px, W, H);
     if (f?.sure) {
@@ -225,7 +222,7 @@ const Live = (() => {
         let a = realign(px, W, H, f.rim, L.home);
         if (a?.good && L.src === 'camera') { const p = L.spotted; L.spotted = a.cam; if (!p || Math.hypot(p[0] - a.cam[0], p[1] - a.cam[1]) > .8) a = null; } // 連續兩次算出同一個鏡頭位置才相信
         if (!a?.good && n > 6 && !f.hoop && f.score < 1 && !L.began) return lost(); // 不太像籃框，又沒有球場線可以佐證
-        if (a?.good || n > (L.began && L.tier === 'basic' ? 1 : 6)) return lock(f, a, W, H); // 本來就測不到站位的影片，跟丟後找到籃框就馬上接著看
+        if (a?.good || n > (L.began && L.tier === 'basic' ? 1 : L.src === 'file' && !L.began ? 9 : 6)) return lock(f, a, W, H); // 本來就測不到站位的影片，跟丟後找到籃框就馬上接著看
         say(_('Found the hoop. Lining up the court…', '找到籃框了，正在對準地上的線…'));
       }
     } else if (f?.hoop && L.src === 'camera' && !L.side && near(f) && L.maybe.n > 4) { return lock({ ...f, hoop: false }, align(px, W, H, f.rim), W, H); // 像籃框，但畫面裡還有別的也像：一直在同一個地方就先圈起來，請使用者確認
@@ -332,12 +329,9 @@ const Live = (() => {
   }
   // 解碼到一半壞掉：改看播放中的畫面，從看到的地方接下去
   function unreel(e, t) { console.warn('reel', e); const v = $('#vid'); L.reel?.close(); L.reel = L.fed = null; if (L.ending) return; L.hold = false; L.pc_ = null; v.currentTime = t; if (L.run) v.play().catch(() => {}); }
-  // 分析追不上播放就先放慢，差太多才停下來等
   function keepUp() {
-    if (L.step !== 'run' || !L.run || L.ending) return; const v = $('#vid'), lag = v.currentTime - L.secs, r = L.rate || 1;
-    if (performance.now() - L.fedT > 8000 && lag > .3) return unreel('stuck', L.secs);
-    if (L.hold) { if (lag < .12) { L.hold = false; v.play().catch(() => {}); } } else if (lag > .7) { L.hold = true; v.pause(); }
-    const q = lag > .3 ? Math.max(.2, r * .8) : lag < .15 ? Math.min(1, r * 1.06) : r; if (Math.abs(q - r) > .01) v.playbackRate = L.rate = q;
+    if (L.step !== 'run' || !L.run || L.ending) return; const v = $('#vid'), lag = v.currentTime - L.secs;
+    if (performance.now() - L.fedT > 8000 && lag > .3) unreel('stuck', L.secs); else Reel.pace(v, L, lag);
   }
   // 一格分析完了
   function got(o) {

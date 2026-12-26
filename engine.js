@@ -43,8 +43,8 @@ const Engine = (() => {
     end() { const { det: d, m } = this, e = m.side ? null : d.flush(), o = { t: d.lastT, id: m.id, shot: e && this.pack(e), ...this.state() }; o.beats = this.mv.times; if (m.tier === 'est' && !m.cam && d.seen.length > 2) { this.tune = d.tune(); o.spots = this.step(1e9); } o.why = this.reason(3000); return o; }
   }
   // 把一格畫滿畫布。自己解碼的影格還沒轉正，r 是要順時針轉幾度
-  function paint(x, f, r) {
-    const { width: W, height: H } = x.canvas; if (!r) return x.drawImage(f, 0, 0, W, H);
+  function paint(x, f, r, W = x.canvas.width, H = x.canvas.height) {
+    if (!r) return x.drawImage(f, 0, 0, W, H);
     x.save(); x.translate(W / 2, H / 2); x.rotate(r * Math.PI / 180); r % 180 ? x.drawImage(f, -H / 2, -W / 2, H, W) : x.drawImage(f, -W / 2, -H / 2, W, H); x.restore();
   }
   const N = 192;
@@ -98,11 +98,20 @@ const Engine = (() => {
       stop() { over = true; scan.terminate(); grab.terminate(); }
     });
   }
+  // 找籃框、對準球場線要算好幾百毫秒，拍攝中另外開一個 Worker 算，不擋住分析
+  let liner = null; const asks = new Map(); let seq = 0;
+  function line(px, W, H, o) {
+    if (!self.Worker || self.claude) return Promise.reject(Error('no worker'));
+    if (!liner) { liner = new Worker(document.querySelector('script[src*="engine.js"]')?.src || 'engine.js', { name: 'line' }); liner.onmessage = ({ data: d }) => { asks.get(d.id)?.[0](d.o); asks.delete(d.id); }; liner.onerror = e => { e.preventDefault?.(); for (const q of asks.values()) q[1](e.message || e); asks.clear(); liner = null; }; }
+    return new Promise((ok, no) => { asks.set(++seq, [ok, no]); liner.postMessage({ id: seq, px, W, H, o }); });
+  }
   function start(got, dead, bg = true) { if (bg && self.Worker && self.OffscreenCanvas && !self.claude) try { return remote(got, dead); } catch (e) { console.warn('engine', e); } return local(got); }
 
   // ---- Worker 這邊 ----
   function serve() {
-    if (self.name === 'scan') {
+    if (self.name === 'line') {
+      importScripts('vision.js'); self.onmessage = ({ data: { id, px, W, H, o } }) => { let r = null; try { const f = Vision.findHoop(px, W, H); r = f?.sure ? { f, a: Vision.pickCourt(px, W, H, f.rim, o) } : null; } catch (e) { console.warn('line', e); } self.postMessage({ id, o: r }); };
+    } else if (self.name === 'scan') {
       importScripts('vision.js', 'moves.js'); try { importScripts('miss.js'); } catch (e) { console.warn('miss', e); } const core = new Core();
       const on = ({ data: d }) => {
         if (d.k === 'init') core.init(d.m); else if (d.k === 'set') core.set(d.m); else if (d.k === 'end') self.postMessage({ k: 'end', o: core.det ? core.end() : null });
@@ -120,6 +129,6 @@ const Engine = (() => {
       };
     }
   }
-  if (!self.document && /^(scan|grab)$/.test(self.name)) serve();
-  return { start, Core };
+  if (!self.document && /^(scan|grab|line)$/.test(self.name)) serve();
+  return { start, line, Core, paint };
 })();

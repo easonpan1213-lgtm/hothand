@@ -942,13 +942,13 @@ const Vision = (() => {
     };
     const grade = (sg, a) => {
       const { c, N, I } = match(sg, a, Math.round(4 * u)); let s = 0, t = 0, seen = 0; I.forEach((v, i) => { if (v >= .4 * N[i]) s += WEIGH[i] * v; t += WEIGH[i] * N[i]; seen += N[i]; });
-      const hit = s / Math.max(1, t); return { sg, a, c, N, I, hit, rate: hit * Math.exp(-.12 * odd(a, c[6])) * Math.min(1, seen / 70) };
+      const hit = s / Math.max(1, t); return { sg, a, c, N, I, hit, rate: Math.hypot(c[0], c[1]) > 28 ? 0 : hit * Math.exp(-.12 * odd(a, c[6])) * Math.min(1, seen / 70) }; // 手機不會放在 28 公尺外
     };
 
     const all = [], best = (a, b) => b.rate - a.rate, span = (c, r, st) => { const v = []; for (let q = c - r; q <= c + r + 1e-6; q += st) v.push(q); return v; };
-    const xs = near ? span(near[0], 1.5, .6) : span(0, 9, .6), Ds = near ? span(near[1], 1.5, .6) : span(11, 5, .6), zs = span(1.8, 1, .4), ks = [.74, .82, .9, 1, 1.11, 1.23, 1.36];
+    const wide = [...span(-13, 3.2, .8), ...span(0, 9, .6), ...span(13, 3.2, .8)], xs = near ? span(near[0], 1.5, .6) : wide, Ds = near ? span(near[1], 1.5, .6) : [3, 3.8, 4.6, 5.3, ...span(11, 5, .6)], zs = span(1.8, 1, .4), ks = [.74, .82, .9, 1, 1.11, 1.23, 1.36];
     for (const sg of [1, -1]) {
-      const S = glow(sg), top = [], pick = []; for (const D of Ds) for (const x of xs) for (const z of zs) for (const kk of ks) { const a = [x, D, z, 0, kk, 0, 0], s = rough(S, a); if (s > .15) top.push([s, a]); }
+      const S = glow(sg), top = [], pick = []; for (const D of Ds) for (const x of xs) if (near || D > 5.5 || Math.abs(x) > 6) for (const z of zs) for (const kk of ks) { const a = [x, D, z, 0, kk, 0, 0], s = rough(S, a); if (s > .15) top.push([s, a]); }
       top.sort((a, b) => b[0] - a[0]);
       for (const [, a] of top.slice(0, 3000)) { if (pick.length > 23) break; if (!pick.some(p => Math.abs(p[0] - a[0]) < 1.3 && Math.abs(p[1] - a[1]) < 1.3 && Math.abs(p[2] - a[2]) < .7 && Math.abs(Math.log(p[4] / a[4])) < .15)) pick.push(a); }
       for (const a of pick) all.push(grade(sg, fine(sg, a, [14, 11, 9, 7, 6])));
@@ -959,9 +959,26 @@ const Vision = (() => {
     const { c, N, I, hit, rate } = all[0], on = i => N[i] ? I[i] / N[i] : 0, sum = (v, a) => a.reduce((s, i) => s + v[i], 0), bow = [6, 7, 8, 9], arc = sum(N, bow);
     const Q = [[-2.4, 1], [2.4, 1], [0, 4.2], [0, 7], [4, 4], [-4, 4]], p0 = ground(c), at = Q.map(q => [...p0(...q)]); let rival = 0;
     for (const q of all) { if (q.rate <= rival) continue; const p = ground(q.c); if (Q.some((s, i) => { const v = p(...s), [x, y, m] = at[i]; return m && x > 0 && x < w && y < h && Math.hypot(v[0] - x, (v[1] - y) * 3) / m > .6; })) rival = q.rate; }
-    const good = hit > .62 && rate - rival > .08 && Math.hypot(c[0], c[1]) < 30 && [0, 1].every(i => N[i] > 7 && on(i) > .55) && (N[2] > 9 && on(2) > .6 || sum(I, bow.filter(i => N[i] > 7 && on(i) >= .6)) > 19) && (arc < 14 || sum(I, bow) > .62 * arc);
+    const firm = hit > .62 && rate - rival > .08 && [0, 1].every(i => N[i] > 7 && on(i) > .55) && (N[2] > 9 && on(2) > .6 || sum(I, bow.filter(i => N[i] > 7 && on(i) >= .6)) > 19) && (arc < 14 || sum(I, bow) > .62 * arc);
+    // 從場邊拍，罰球線和弧線常被人擋住或只露出一段：很多段線都壓得準、其他對法又差很多，一樣可信。至少要有一條禁區邊線、一條橫線，還有三分線的一段
+    const fit = i => N[i] > 4 && on(i) >= .6, some = (v, n, m = .6) => v.some(i => N[i] > n && on(i) >= m);
+    const good = firm || hit > .68 && rate - rival > .15 && N.filter((_, i) => i < 12 && fit(i)).length > 4 && some([0, 1], 7, .55) && some([2, 3, 4, 5], 6) && some([6, 7, 8, 9, 10, 11], 4);
     const r = good ? [-1, 1].map(s => view(c, w, h, s * RIM / 2 * Math.cos(c[4]), s * RIM / 2 * Math.sin(c[4]), 3.05).slice(0, 2)) : rim;
     return { good, hit, rate, rival, cam: c, rim: r, lane: paint(court).map(p => view(c, w, h, p[0], p[1], 0).slice(0, 2)) };
   }
-  return { Detector, homography, project, paint, guessLane, solveCamera, view, fitArc, findHoop, alignCourt, solve };
+  // 先用設定的球場尺寸 (own) 對準地上的線，對不上再試別種 (all)。one：只用設定的那種。
+  // 梯形和長方形的禁區、不同大小的三分線，從低角度看很像，所以對上了也要在同一個鏡頭位置拿另一種來比，留下比較貼合的
+  function pickCourt(px, W, H, rim, { courts, own, all, near, one }) {
+    const go = (k, at) => { const a = alignCourt(px, W, H, rim, courts[k], at); return a && { ...a, court: k }; }, a = go(own, near); if (near || one) return a; all = all.filter(k => k !== own);
+    if (a?.good) { // 看不到三分弧時分不出三分線大小，要明顯比較貼合才換；禁區形狀不同就容易分辨
+      const less = k => !courts[k].foot === !courts[own].foot ? .07 : .03; let p = a, top = a.rate;
+      for (const k of all) { const b = go(k, a.cam); if (b && b.rate - less(k) > top) { p = b; top = b.rate - less(k); } } return p;
+    }
+    for (const k of all) {
+      const b = go(k); if (!b?.good || b.rate < Math.max(.6, (a?.rate || 0) + .05)) continue;
+      const c = go(own, b.cam); return c && c.rate > b.rate - .05 ? { ...c, good: true } : b;
+    }
+    return a;
+  }
+  return { Detector, pickCourt, homography, project, paint, guessLane, solveCamera, view, fitArc, findHoop, alignCourt, solve };
 })();

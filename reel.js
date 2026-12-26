@@ -24,5 +24,10 @@ const Reel = (() => {
       })(), 8000);
     } catch (e) { console.warn('reel', e); shut(); return null; }
   }
-  return { open };
+  // 分析追不上播放就先放慢，差太多才停下來等。o 要記住 rate 和 hold，lag 是落後幾秒
+  function pace(v, o, lag) {
+    const r = o.rate || 1, q = lag > .3 ? Math.max(.2, r * .8) : lag < .15 ? Math.min(1, r * 1.06) : r; if (Math.abs(q - r) > .001) v.playbackRate = o.rate = q;
+    if (o.hold) { if (lag < .12) { o.hold = false; v.play().catch(() => {}); } } else if (lag > .7) { o.hold = true; v.pause(); }
+  }
+  return { open, pace };
 })();
