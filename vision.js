@@ -129,7 +129,7 @@ const Vision = (() => {
     }
     reset() {
       this.frames = 0; this.tracks = []; this.gone = []; this.people = []; this.shot = null;
-      this.quiet = 0; this.lock = null; this.balls = []; this.lastT = null; this.netLog = []; this.swings = []; this.way = []; this.sizes = []; this.slip = 0; this.fixed = [];
+      this.quiet = 0; this.lock = this.home = null; this.balls = []; this.lastT = null; this.netLog = []; this.swings = []; this.way = []; this.sizes = []; this.slip = 0; this.fixed = [];
     }
     setRim(a, b) {
       this.R = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -144,15 +144,42 @@ const Vision = (() => {
       const X0 = Math.round(cx - 2.6 * R), Y0 = Math.round(cy - 2.4 * R), nx = Math.floor(5.2 * R / st), ny = Math.floor(2.7 * R / st); // 不含籃網，它會晃
       if (!S?.p) { const { dx, dy } = S || { dx: 0, dy: 0 }, X = X0 + dx, Y = Y0 + dy;
         const p = new Int16Array(nx * ny).fill(-1); for (let i = 0, y = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) { const u = X + x * st, v = Y + y * st; if (u >= 0 && v >= 0 && u < w && v < h) p[i] = lum(u, v); }
-        this.lock = { p, dx, dy, bad: 0 }; return;
+        this.lock = { p, dx, dy, bad: 0 }; this.home ||= { p: p.slice(), x: cx + dx, y: cy + dy, marks: this.marks(px) }; return;
       }
-      const cost = (dx, dy) => { let c = 0, n = 0; for (let i = 0, y = 0; y < ny; y++) { const v = Y0 + y * st + dy; for (let x = 0; x < nx; x++, i++) { const u = X0 + x * st + dx, q = S.p[i]; if (q < 0 || u < 0 || v < 0 || u >= w || v >= h) continue; const d = Math.abs(lum(u, v) - q); c += d < 40 ? d : 40; n++; } } return n > S.p.length * .3 ? c / n : 99; };
-      let a = S.dx, b = S.dy, best = cost(a, b); const still = best;
+      const cost = (dx, dy, P = S.p) => { let c = 0, n = 0; for (let i = 0, y = 0; y < ny; y++) { const v = Y0 + y * st + dy; for (let x = 0; x < nx; x++, i++) { const u = X0 + x * st + dx, q = P[i]; if (q < 0 || u < 0 || v < 0 || u >= w || v >= h) continue; const d = Math.abs(lum(u, v) - q); c += d < 40 ? d : 40; n++; } } return n > P.length * .3 ? c / n : 99; };
+      const was = [S.dx, S.dy]; let a = S.dx, b = S.dy, best = cost(a, b); const still = best;
       const walk = k => { for (let go = true, n = 0; go && n < 12; n++) { go = false; for (const [i, j] of [[k, 0], [-k, 0], [0, k], [0, -k], [k, k], [-k, -k], [k, -k], [-k, k]]) { const c = cost(a + i, b + j); if (c < best - .02) { best = c; a += i; b += j; go = true; break; } } } };
       walk(1); if (best > 9) { walk(4); walk(1); }
-      if (best < still * .93 || still > 9) { S.dx = a; S.dy = b; }
-      S.bad = best > 17 ? S.bad + 1 : 0; // 對不上了：鏡頭大幅移動或換畫面
+      if (best < still * .93 || still > 9 || S.held) { S.dx = a; S.dy = b; }
+      // 有人從鏡頭前面走過、擋住籃框時，比對會跟著人跑掉。這時改看背景的線條移動了多少，籃框也會移動一樣多
+      const H = this.home, hx = Math.round(H.x - cx), hy = Math.round(H.y - cy), jump = Math.hypot(S.dx - was[0], S.dy - was[1]);
+      if (best > 9 || jump > .12 * R) {
+        const g = this.shift(px, H.marks, was[0] - hx, was[1] - hy);
+        if (g) { const X = hx + g[0], Y = hy + g[1]; if (best > 17 || Math.hypot(S.dx - X, S.dy - Y) > .4 * R) { S.dx = X; S.dy = Y; S.bad = 0; S.held = true; return; } }
+      } else if (this.frames % 15 === 0 && cost(S.dx, S.dy, H.p) < 12) { H.p = S.p.slice(); H.x = cx + S.dx; H.y = cy + S.dy; H.marks = this.marks(px); } // 光線和手持的位置會慢慢變
+      S.held = false; S.bad = best > 17 ? S.bad + 1 : 0; // 對不上了：鏡頭大幅移動或換畫面
       if (best < 12 && this.frames % 15 === 0) for (let i = 0, y = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) { const u = X0 + x * st + S.dx, v = Y0 + y * st + S.dy; if (u >= 0 && v >= 0 && u < w && v < h) { const l = lum(u, v); S.p[i] = S.p[i] < 0 ? l : Math.abs(l - S.p[i]) > 40 ? S.p[i] : Math.round(S.p[i] * .8 + l * .2); } }
+    }
+
+    // 在畫面各處挑一些明顯的線條邊緣，記下兩側的亮度。直的邊緣看得出左右移動，橫的看得出上下移動
+    marks(px) {
+      const { w, h } = this, S = 6, C = Math.max(24, Math.round(w / 32)), out = [[], []], lum = (x, y) => { const j = (y * w + x) * 4; return (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8; };
+      for (let Y = 0; Y + C <= h - S; Y += C) for (let X = 0; X + C <= w - S; X += C) for (const k of [0, 1]) {
+        let top = 30, m = null; for (let y = Y; y < Y + C; y += 3) for (let x = X; x < X + C; x += 3) { const a = lum(x, y), b = k ? lum(x, y + S) : lum(x + S, y), d = Math.abs(a - b); if (d > top) { top = d; m = [x, y, a, b]; } }
+        if (m) out[k].push(m);
+      }
+      return out;
+    }
+    // 背景的邊緣整片移動了幾個像素，從 (gx, gy) 附近找。被擋住的部分對不上沒關係，但對得上的要比隨便移一下多很多，不然就不確定（null）
+    shift(px, marks, gx, gy) {
+      const { w, h } = this, all = marks[0].length + marks[1].length; if (marks[0].length < 8 || marks[1].length < 8) return null;
+      const lum = (x, y) => { const j = (y * w + x) * 4; return (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8; };
+      const hits = (dx, dy) => [0, 1].map(k => { let n = 0; for (const [x, y, a, b] of marks[k]) { const X = x + dx, Y = y + dy; if (X < 0 || Y < 0 || X >= w - 6 || Y >= h - 6) continue; if (Math.abs(lum(X, Y) - a) < 20 && Math.abs((k ? lum(X, Y + 6) : lum(X + 6, Y)) - b) < 20) n++; } return n; });
+      let best = -1, at = null, two = null; const seen = [], test = (x, y) => { const q = hits(x, y), n = q[0] + q[1]; seen.push([x, y, n]); if (n > best) { best = n; at = [x, y]; two = q; } };
+      for (let j = -8; j < 9; j += 2) for (let i = -8; i < 9; i += 2) test(gx + i, gy + j);
+      const [x, y] = at; for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) if (i || j) test(x + i, y + j);
+      const far = seen.filter(q => Math.hypot(q[0] - at[0], q[1] - at[1]) > 5).map(q => q[2]).sort((p, q) => p - q), base = far[far.length >> 1];
+      return best > .25 * all && best > 1.6 * base && two[0] > .15 * marks[0].length && two[1] > .15 * marks[1].length ? at : null;
     }
 
     // 鏡頭轉動很多時，整個座標跟著籃框搬家：背景、軌跡、人都一起平移，球員才不會跑到範圍外
@@ -374,9 +401,10 @@ const Vision = (() => {
       const q = findHoop(px, w, h, [cx + S0.dx, cy + S0.dy], R); if (!q?.hoop) return; let S = S0; const k = (q.rim[1][0] - q.rim[0][0]) / R; if (k < .7 || k > 1.4) return;
       const ox = Math.round((q.rim[0][0] + q.rim[1][0]) / 2 - cx - S.dx), oy = Math.round((q.rim[0][1] + q.rim[1][1]) / 2 - cy - S.dy), off = Math.hypot(ox, oy) / R;
       if (!lost && !this.H) { // 一開始那一格量到的寬度可能偏窄，看五次取中間值
-        this.sizes.push(k); if (this.sizes.length > 5) this.sizes.shift(); const m = this.sizes.length > 4 ? this.sizes.slice().sort((a, b) => a - b)[2] : 1; if (m < .92 || m > 1.08) { this.R *= m; this.D *= m; this.g *= m; this.sizes = []; S.p = null; this.steady(px); S = this.lock; }
+        this.sizes.push(k); if (this.sizes.length > 5) this.sizes.shift(); const m = this.sizes.length > 4 ? this.sizes.slice().sort((a, b) => a - b)[2] : 1; if (m < .92 || m > 1.08) { this.R *= m; this.D *= m; this.g *= m; this.sizes = []; S.p = this.home = null; this.steady(px); S = this.lock; }
       }
-      this.slip = off > .3 ? this.slip + 1 : 0; if (!lost && this.slip < 2) return; this.slip = 0; if (!lost || off > .15) { S.dx += ox; S.dy += oy; } S.p = null; S.bad = 0; this.steady(px);
+      this.slip = off > .3 ? this.slip + 1 : 0; if (!lost && this.slip < 2) { if (off < .15 && S.p && this.home && Math.hypot(this.home.x - cx - S.dx, this.home.y - cy - S.dy) > .3 * R) this.home = { p: S.p.slice(), x: cx + S.dx, y: cy + S.dy, marks: this.marks(px) }; return; } // 鏡頭慢慢轉到新的地方，也確定看到籃框
+      this.slip = 0; if (!lost || off > .15) { S.dx += ox; S.dy += oy; } S.p = this.home = null; S.bad = 0; this.steady(px);
     }
     // 球心附近的顏色（彩度、亮度），用來分辨球和籃板反光、籃網、手
     tone(px, c) {
@@ -391,7 +419,7 @@ const Vision = (() => {
       if (dt > 0.6) { this.tracks = []; this.shot = null; }
       if (this.same(px)) return null; // 重複的畫面（螢幕錄影、掉格）沒有新資訊，還會讓球看起來停住
       this.lastT = t; this.moved = false;
-      this.steady(px); if (this.cut && this.lock.bad) this.lock.bad = 99; else this.anchor(px); if (this.lock?.bad > 12) { const e = this.flush(); this.lock = null; this.frames = 0; this.tracks = []; this.shot = null; this.moved = true; return e; }
+      this.steady(px); if (this.cut && this.lock.bad) this.lock.bad = 99; else this.anchor(px); if (this.lock?.bad > 12) { const e = this.flush(); this.lock = this.home = null; this.frames = 0; this.tracks = []; this.shot = null; this.moved = true; return e; }
       this.rebase();
       const X = this.base[0] + this.lock.dx, Y = this.base[1] + this.lock.dy, way = this.way; if (this.frames < 2) way.length = 0;
       way.push([t, X, Y]); while (way[0][0] < t - 1.2) way.shift();
