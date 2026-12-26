@@ -142,7 +142,7 @@ const views = {
     V.innerHTML = `<div class="band"><div class="in"><div class="hd"><div class="hd" style="flex-wrap:nowrap"><span class="av">${h([...nm][0] || '')}</span><div><p><b>${h(nm)}</b></p><small class="mut">${demo ? _('Demo result, not saved', '示範結果，不會儲存') : h([when(s.start), dur(s.secs), s.place].filter(Boolean).join(' · '))}</small></div></div>${demo ? '' : `<button id="ed">${_('Edit', '編輯')}</button>`}</div>
     <h1 style="margin:22px 0 4px">${h(dname(s.drill))}</h1>${(s.tags || []).length ? `<p class="mut">${s.tags.map(t => '#' + h(t)).join('  ')}</p>` : ''}${s.note ? `<p style="margin-top:6px">${h(s.note)}</p>` : ''}
     <div class="stats" style="margin:22px 0 28px">${S3(T.m, T.n)}</div>
-    ${T.n || B ? `<button class="pri" id="rp" style="width:100%;min-height:54px;margin-bottom:28px">${_('Export report', '輸出投籃報告')}</button>` : ''}
+    ${T.n || B ? `<div class="outs">${T.n && Finale.ok() ? `<button class="pri" id="fi">${_('Play finale', '播放結束動畫')}</button>` : ''}<button ${T.n && Finale.ok() ? '' : 'class="pri" '}id="rp">${_('Export report', '輸出投籃報告')}</button></div>` : ''}
     ${!T.n ? s.rec ? `<p class="card">${_('No shots were counted, but the whole video is saved. You can analyse it again below, or send it out.', '這次沒有算到投籃，但整段影片都有留下來。可以在下面重新分析，或把影片傳出去。')}</p>` : '' : at.length ? `${courts(sh, s.court)}${unk ? `<p class="mut sm" style="margin-top:10px">${_(`${shotsN(unk)} without a location. Tap a shot below to add one.`, `有 ${unk} 球沒有位置，不在圖上。點下面的投籃可以補。`)}</p>` : ''}
     ${s.tier === 'est' ? `<p class="mut sm" style="margin-top:10px">${_('Spots are estimated from this camera angle and can be off by about half a metre to a metre. Shots near a line may count in the wrong zone. Tap a shot below to fix its spot.', '這次的投籃點是推估的，大約會差半公尺到一公尺，靠近線的球可能會算到隔壁區。點下面的投籃可以修正位置。')}</p>` : ''}
     <div class="stats s" style="margin-top:28px">${split.map(([n, m, k]) => `<div><b class="num">${pct(m, k)}</b>${n} ${m}/${k}</div>`).join('')}</div>` : `<p class="card">${_('This camera spot only tracked makes and misses. For a shot map and heat zones, set the camera at half court with the paint in frame, or choose Estimate my spots before you start.', '這次的鏡頭位置只測得到命中和沒進。想要投籃點和熱區，請把鏡頭放在中線並拍到整個禁區，或在開始前選「推估投籃點」。')}</p>`}
@@ -164,6 +164,12 @@ const views = {
         why: M.known && { svg: missSVG(M), ...whySay(M), known: _(`${M.known} of ${M.all} misses could be judged`, `沒進的 ${M.all} 球裡，${M.known} 球看得出方向`) }, drib: B && dribs(s, B, runs), moves: moveRows(s), form: [...tiles, ...(R.length ? [[_('Release time', '出手時間'), mean(R.map(r => r.v)).toFixed(2), _('s', '秒')]] : [])].map(t => t.slice(0, 3)), arcs: arcsSVG(sh),
         notes: [at.length && unk && _(`${shotsN(unk)} without a location, not shown on the maps.`, `有 ${unk} 球沒有位置，不在圖上。`), at.length && s.tier === 'est' && _('Spots are estimated and can be off by about half a metre to a metre.', '投籃點是推估的，大約會差半公尺到一公尺。'), ub && _(`${shotsN(ub)} marked not sure.`, `有 ${ub} 球判斷不確定。`), tiles.length && _('Form is estimated from video.', '投籃姿勢是從影片推估的。')].filter(Boolean),
       });
+    }
+    if ($('#fi')) {
+      const med = a => a.length ? Math.round(a[a.length >> 1]) : null, z = {}; for (const q of at) { const o = z[zoneOf(c, q.x, q.y)] ||= { m: 0, n: 0 }; o.n++; o.m += q.m; } const top = Object.entries(z).filter(e => e[1].n > 2 && e[1].m).sort((a, b) => b[1].m / b[1].n - a[1].m / a[1].n || b[1].n - a[1].n)[0], own = nm !== _('Me', '我'), rnd = (a, k = 1) => a.length ? Math.round(mean(a) * k) / k : null;
+      const data = { name: own ? nm : dname(s.drill), title: own ? dname(s.drill) : dur(s.secs), jersey: own ? nm : '', date: new Date(s.start).toLocaleString(loc(), { year: 'numeric', month: _('short', 'numeric'), day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }), hand: Store.cfg.players.find(p => p.id === s.player)?.hand || 'r', court: s.court, m: T.m, n: T.n, start: s.start,
+        form: { r: rnd(R.map(q => q.v), 100), e: rnd(E), k: rnd(K), j: med(J), d: med(D), a: rnd(A), p: rnd(P, 10) }, dist: mean(at.map(q => Math.hypot(q.x, q.y))), shots: at.slice(-400).map(q => ({ x: q.x, y: q.y, m: q.m })), best: top && { name: zname(top[0]), ...top[1] }, split: at.length ? split : [] };
+      $('#fi').onclick = () => playFinale(data); if (Live.fresh === s.id) { Live.fresh = null; if (!matchMedia('(prefers-reduced-motion:reduce)').matches) playFinale(data); }
     }
     if ($('#go')) $('#go').onclick = start; $('.shots').onclick = e => { const b = e.target.closest('[data-i]'); if (b) editShot(s, +b.dataset.i, sv, demo); };
     if (demo) return; sure($('#del'), again(), () => { Store.remove(s.id); location.hash = 'log'; }); $('#ed').onclick = () => editSess(s, sv);
@@ -190,6 +196,39 @@ async function videoBox(s) {
 async function sendFile(f) {
   const down = () => { const a = document.createElement('a'), u = URL.createObjectURL(f); a.href = u; a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
   if (!navigator.canShare?.({ files: [f] })) return down(); try { await navigator.share({ files: [f] }); } catch (e) { if (e.name !== 'AbortError') down(); }
+}
+// 結束動畫：全螢幕播放，播完可以重看或存成影片
+async function playFinale(d) {
+  if ($('#fin')) return; const E = document.createElement('div'); E.id = 'fin'; E.setAttribute('role', 'dialog'); E.setAttribute('aria-modal', 'true'); E.setAttribute('aria-label', _('Finale', '結束動畫'));
+  E.innerHTML = `<canvas></canvas><p id="fw">${_('Getting your finale ready…', '正在準備結束動畫…')}</p><div class="ft"><button id="fm" hidden></button><button id="fx">${_('Skip', '略過')}</button></div><div class="fb" hidden></div>`; document.body.append(E); document.body.style.overflow = 'hidden'; $('#fx').focus();
+  const cv = $('canvas', E), box = $('.fb', E); let film = null, raf = 0, t = 0, last = 0, slow = 0, busy = 0, w = 0, src = null, ac = null, job = null, file = null, gone = false, quiet = !Store.cfg.sound;
+  const mute = () => { try { src?.stop(); } catch {} src = null; };
+  const sound = () => { mute(); if (quiet || !ac || !film?.score || ac.state !== 'running' || t >= film.dur || !raf) return; src = ac.createBufferSource(); src.buffer = film.score; src.connect(ac.destination); src.start(0, t); };
+  const label = () => { const b = $('#fm'); b.hidden = false; b.textContent = quiet ? _('Sound off', '聲音關') : _('Sound on', '聲音開'); b.setAttribute('aria-pressed', !quiet); };
+  const close = () => { gone = true; if (job) job.stop = true; cancelAnimationFrame(raf); mute(); ac?.close().catch(() => {}); if (film && !busy) film.st.free(); film = null; document.removeEventListener('visibilitychange', vis); removeEventListener('keydown', esc); removeEventListener('hashchange', left); E.remove(); document.body.style.overflow = ''; $('#fi')?.focus(); };
+  const here = location.hash, left = () => { if (location.hash !== here) close(); }; // 剛練完換頁的通知會晚一步到，不能把動畫關掉
+  const esc = e => { if (e.key === 'Escape') close(); }, vis = () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; mute(); } else if (film && !job && t < film.dur) run(); };
+  const fit = q => { const k = Math.min(innerWidth / Finale.W, innerHeight / Finale.H); w = Math.round(Math.min(Finale.W, Finale.W * k * devicePixelRatio) * q / 4) * 4; cv.width = w; cv.height = Math.round(w * 16 / 9); film.st.resize(w); };
+  const tick = now => { // 手機跟不上就把畫質降一級，不要卡
+    const dt = (now - last) / 1000; last = now; t = Math.min(film.dur, t + Math.min(dt, .5)); if (dt > .045 && w > 420) { if (++slow > 12) { slow = 0; fit(w / Finale.W > .7 ? .72 : .5); } } else slow = Math.max(0, slow - .25);
+    Finale.show(film, t, cv.getContext('2d', { alpha: false })); if (t < film.dur) raf = requestAnimationFrame(tick); else { raf = 0; menu(); }
+  };
+  const run = () => { box.hidden = true; E.classList.remove('end'); $('#fx').textContent = _('Skip', '略過'); cancelAnimationFrame(raf); last = performance.now(); raf = requestAnimationFrame(tick); sound(); };
+  const menu = () => { box.hidden = false; E.classList.add('end'); $('#fx').textContent = _('Close', '關閉'); box.innerHTML = `${Film.ok() ? `<button class="pri" id="fs">${file ? _('Save or send', '儲存或傳送') : _('Save as video', '存成影片')}</button>` : ''}<button id="fr">${_('Replay', '重播')}</button>`; $('#fr').onclick = () => { t = 0; run(); }; if ($('#fs')) $('#fs').onclick = () => file ? sendFile(file) : save(); };
+  const save = async () => {
+    const me = job = { stop: false }; let wake = null, pc = -1; busy = 1; box.innerHTML = `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="${_('Progress', '進度')}"><i></i></div><p>${_('Making your video. Keep this page open.', '影片製作中，請先不要離開這個畫面。')}</p><button id="fc">${_('Cancel', '取消')}</button>`; $('#fc').onclick = () => { me.stop = true; };
+    navigator.wakeLock?.request('screen').then(q => { if (job === me) wake = q; else q.release(); }).catch(() => {}); const f = film;
+    try {
+      const b = await Finale.make(f, { stop: () => me.stop, on: p => { const n = Math.floor(p * 100); if (gone || n === pc) return; pc = n; $('.prog i', E).style.width = n + '%'; $('.prog', E).setAttribute('aria-valuenow', n); } }), p = n => String(n).padStart(2, '0'), q = new Date(d.start);
+      file = new File([b], `hothand-finale-${q.getFullYear()}${p(q.getMonth() + 1)}${p(q.getDate())}-${p(q.getHours())}${p(q.getMinutes())}.${/webm/.test(b.type) ? 'webm' : 'mp4'}`, { type: b.type });
+    } catch (e) { if (e.message !== 'stop') { console.warn('finale', e); if (!gone) toast(_('The video couldn’t be made. Try again.', '影片沒有做成功，請再試一次。')); } }
+    finally { busy = 0; job = null; wake?.release?.(); if (gone) f.st.free(); else { fit(1); Finale.show(film, film.dur, cv.getContext('2d', { alpha: false })); menu(); } }
+  };
+  $('#fx').onclick = close; addEventListener('keydown', esc); addEventListener('hashchange', left); document.addEventListener('visibilitychange', vis);
+  try { ac = new (self.AudioContext || self.webkitAudioContext)(); ac.onstatechange = () => { if (!gone && raf) sound(); }; } catch {}
+  E.addEventListener('pointerup', () => { if (ac?.state !== 'running') ac?.resume().catch(() => {}); }); $('#fm').onclick = () => { quiet = !quiet; label(); sound(); };
+  try { const f = await Finale.open(d); if (gone) return f.st.free(); film = f; if (ac) film.score = await Finale.score(f.pl).catch(() => null); if (gone) return; fit(1); Finale.show(film, 0, cv.getContext('2d', { alpha: false })); $('#fw').remove(); if (film.score) label(); if (!document.hidden) run(); }
+  catch (e) { console.warn('finale', e); if (!gone) { close(); toast(_('The finale couldn’t be loaded. Check your connection and try again.', '結束動畫載入失敗，請確認網路後再試一次。')); } }
 }
 // 儲存影片：先選要哪些球、要不要彈道線
 function saveVideo(s, f) {

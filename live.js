@@ -468,12 +468,13 @@ if (l.eng && l.step === 'run') { say(_('Finishing up…', '正在看完最後幾
     if (l.src === 'demo') Live.demoSession = s; else Store.save(s);
     if (l.old && !l.old.shots.length) Store.remove(l.old.id); // 原本那次是空的，用新的結果取代
     if (Clips.lost(s.id)) toast(_('This phone is out of space. Save the video now, before you close this page.', '手機空間不夠，影片還沒存好。請先按「儲存或傳送影片」，再關掉這一頁。'));
+    if (s.shots.length && !l.old && !Clips.lost(s.id)) Live.fresh = s.id; // 剛練完就播結束動畫
     close(); location.hash = l.src === 'demo' ? 'demo' : s.id; self.route?.();
   }
   function close() {
     if (!L) return; if (L.src === 'camera') Duo.end(L); L.eng?.stop(); clearInterval(L.tick); clearTimeout(L.ft); clearTimeout(L.ht); L.ms?.getTracks().forEach(t => t.stop()); const r = L.sr; L.sr = null; r?.stop(); L.wake?.release?.(); L.audio?.close?.(); if (L.url) URL.revokeObjectURL(L.url);
     L = null; $('#live').hidden = true; $('#live').innerHTML = ''; document.body.style.overflow = '';
   }
-  return { camera: () => camera(), file, demo, manual: manualMode, get on() { return !!L; }, get state() { return L; }, demoSession: null,
+  return { camera: () => camera(), file, demo, manual: manualMode, get on() { return !!L; }, get state() { return L; }, demoSession: null, fresh: null,
     find, ready, panel, keep, add, beep, say, stop: () => { if (L) { clearTimeout(L.ft); L.run = false; L.step = 'join'; } } };
 })();
