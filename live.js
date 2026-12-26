@@ -268,6 +268,7 @@ const Live = (() => {
   const fit = (w, hh) => { const a = L.asp || 16 / 9; return w / hh > a ? [(w - hh * a) / 2, 0, hh * a, hh] : [0, (hh - w / a) / 2, w, w / a]; };
   function down(ev) {
     if (L.src === 'manual') { const s = $('#stage .court'); if (s) { L.spot = courtPoint(s, ev); court(); say(zname(zoneOf(COURTS[L.s.court], ...L.spot))); } return; }
+    if (L.side && (L.step === 'run' || L.step === 'form' && Duo.view?.box)) return Duo.aim(L, toImg(ev));
     if (L.step === 'find' || L.step === 'tap' || L.step === 'form') return tapHoop(ev); if (L.step === 'pair' || L.step === 'join') return;
     if (L.step === 'run') return; const p = toImg(ev), a = L.step === 'rim' ? L.rim : L.lane; let b = -1, d = .12;
     a.forEach((q, i) => { const e = Math.hypot(q[0] - p[0], (q[1] - p[1]) / L.asp); if (e < d) { d = e; b = i; } });
@@ -412,6 +413,7 @@ const Live = (() => {
       pts.forEach((p, i) => { const q = P(p); c.beginPath(); c.arc(...q, 11, 0, 7); c.fillStyle = '#ff6b3055'; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#fff'; c.stroke(); c.beginPath(); c.arc(...q, 2, 0, 7); c.fillStyle = '#fff'; c.fill(); const n = L.step === 'rim' ? _('Left|Right', '左緣|右緣').split('|')[i] : LANE()[i], y = q[1] + (L.step === 'lane' && i > 1 ? 30 : -18), x = q[0] + (L.step === 'rim' ? (i ? 22 : -22) : 0); c.lineWidth = 4; c.strokeStyle = '#000b'; c.strokeText(n, x, y); c.fillText(n, x, y); });
       return;
     }
+    const who = L.side && Duo.view?.box; if (who) { const z = L.el.videoHeight, a = P([(who.x + who.s * .22) / L.el.videoWidth, (who.y + who.s * .1) / z]), b = P([(who.x + who.s * .78) / L.el.videoWidth, (who.y + who.s * .94) / z]); c.strokeStyle = '#fffb'; c.lineWidth = 2; c.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); } // 第二台正在看誰
     if (/find|tap|pair|join|form/.test(L.step) || L.step === 'run' && !L.det) return; const W = L.pw, H = W / L.asp, o = L.step === 'run' ? off() : [0, 0], M_ = p => P([p[0] + o[0], p[1] + o[1]]);
     const age = L.step === 'ready' ? 0 : (performance.now() - (L.lockT || 0)) / 1000;
     if (age < 5 && L.lane) { // 剛對準時閃一下球場線，讓人確認有沒有貼合
@@ -466,12 +468,13 @@ if (l.eng && l.step === 'run') { say(_('Finishing up…', '正在看完最後幾
     if (l.src === 'demo') Live.demoSession = s; else Store.save(s);
     if (l.old && !l.old.shots.length) Store.remove(l.old.id); // 原本那次是空的，用新的結果取代
     if (Clips.lost(s.id)) toast(_('This phone is out of space. Save the video now, before you close this page.', '手機空間不夠，影片還沒存好。請先按「儲存或傳送影片」，再關掉這一頁。'));
+    if (s.shots.length && !l.old && !Clips.lost(s.id)) Live.fresh = s.id; // 剛練完就播結束動畫
     close(); location.hash = l.src === 'demo' ? 'demo' : s.id; self.route?.();
   }
   function close() {
     if (!L) return; if (L.src === 'camera') Duo.end(L); L.eng?.stop(); clearInterval(L.tick); clearTimeout(L.ft); clearTimeout(L.ht); L.ms?.getTracks().forEach(t => t.stop()); const r = L.sr; L.sr = null; r?.stop(); L.wake?.release?.(); L.audio?.close?.(); if (L.url) URL.revokeObjectURL(L.url);
     L = null; $('#live').hidden = true; $('#live').innerHTML = ''; document.body.style.overflow = '';
   }
-  return { camera: () => camera(), file, demo, manual: manualMode, get on() { return !!L; }, get state() { return L; }, demoSession: null,
+  return { camera: () => camera(), file, demo, manual: manualMode, get on() { return !!L; }, get state() { return L; }, demoSession: null, fresh: null,
     find, ready, panel, keep, add, beep, say, stop: () => { if (L) { clearTimeout(L.ft); L.run = false; L.step = 'join'; } } };
 })();

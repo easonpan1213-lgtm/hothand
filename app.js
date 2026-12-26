@@ -55,7 +55,7 @@ function start() {
 }
 
 async function backup() {
-  const n = Store.list().length; if (!n) return toast(_('No workouts to export yet.', '還沒有練習可以匯出。'));
+  const n = Store.list().length + Form.list().length; if (!n) return toast(_('No workouts to export yet.', '還沒有練習可以匯出。'));
   const data = new Blob([Store.dump()], { type: 'application/json' }), filename = `hothand-${new Date().toLocaleDateString("sv")}.json`;
   if (self.claude?.use) {
     const d = await claude.use('downloads'); if (!d) return toast(_('Saving files isn’t available here. Open the page in a browser and try again.', '這裡不能儲存檔案，請用瀏覽器開啟後再試。'));
@@ -68,25 +68,30 @@ async function restore(f) {
   catch (e) { console.warn('import', e); toast(e.message === 'full' ? _('This browser is out of space.', '這個瀏覽器的空間不夠。') : _('This isn’t a hothand backup file.', '這不是 hothand 的備份檔。')); }
 }
 
+const U = { seg, onSeg, when, dur, sure, again, start: () => start(), sendFile: f => sendFile(f) };
 const views = {
   home() {
     const all = Store.list(), today = all.filter(s => dkey(s.start) === dkey(Date.now())), T = count(today), use = today.length ? today : all.filter(s => s.start > Date.now() - 30 * day), U = count(use);
     const by = {}; for (const s of all) if (s.start > Date.now() - 30 * day) by[s.drill] = (by[s.drill] || 0) + s.secs;
     const D = {}; for (const s of today) D[s.drill] = (D[s.drill] || 0) + s.shots.length;
     const bars = Object.entries(by).sort((a, b) => b[1] - a[1]), mx = Math.max(...bars.map(b => b[1]), 1);
-    V.innerHTML = `<div class="hero">${heroSVG()}<span class="logo">hothand</span>${langSeg()}<div class="x"><div class="in"><h1>${today.length ? _(`${T.m} makes today`, `今天投進 ${T.m} 球`) : _('Set up your phone and shoot', '架好手機，開始投就好')}</h1><p>${today.length ? _(`${pct(T.m, T.n)} on ${T.n} shots in ${dur(T.t)}.`, `出手 ${T.n} 球，命中率 ${pct(T.m, T.n)}，練了 ${dur(T.t)}。`) : _('hothand finds the hoop, follows the ball and counts your makes.', 'hothand 會自己找到籃框、追蹤球，並記下每一球有沒有進。')}</p><div class="acts"><button class="pri big" id="go">${_('Start practice', '開始練習')}</button></div></div></div></div>
-    ${U.n ? `<div class="band"><div class="in"><section><h2 style="margin-bottom:14px">${today.length ? _('Today', '今天') : _('Last 30 days', '最近 30 天')}</h2><div class="stats" style="margin-bottom:26px">${S3(U.m, U.n)}</div>${courts(use.flatMap(s => s.shots), use[0].court)}</section>
+    V.innerHTML = `<div class="hero">${heroSVG()}<span class="logo">hothand</span>${langSeg()}<div class="x"><div class="in"><h1>${today.length ? _(`${T.m} makes today`, `今天投進 ${T.m} 球`) : _('Set up your phone and shoot', '架好手機，開始投就好')}</h1><p>${today.length ? _(`${pct(T.m, T.n)} on ${T.n} shots in ${dur(T.t)}.`, `出手 ${T.n} 球，命中率 ${pct(T.m, T.n)}，練了 ${dur(T.t)}。`) : _('hothand finds the hoop, follows the ball and counts your makes.', 'hothand 會自己找到籃框、追蹤球，並記下每一球有沒有進。')}</p><div class="acts"><button class="pri big" id="go">${_('Start practice', '開始練習')}</button><button class="big sub" id="gf">${_('Check my form', '檢查動作')}</button></div></div></div></div>
+    ${U.n ? `<div class="band"><div class="in">${Card.link(Store.cfg.player)}<section><h2 style="margin-bottom:14px">${today.length ? _('Today', '今天') : _('Last 30 days', '最近 30 天')}</h2><div class="stats" style="margin-bottom:26px">${S3(U.m, U.n)}</div>${courts(use.flatMap(s => s.shots), use[0].court)}</section>
     <div class="two"><section class="sec"><h2>${_('Recent practice', '最近練習')}</h2>${all.slice(0, 5).map(sessRow).join('')}<div class="acts"><button id="gl">${_('All workouts', '全部紀錄')}</button></div></section>
     <div><section class="sec"><h2>${_('Time per drill, last 30 days', '各項目練習時間（30 天）')}</h2>${bars.map(([d, v]) => `<div class="bar"><div><b>${h(dname(d))}</b><span>${dur(v)}</span></div><u><i style="width:${v / mx * 100}%;background:${dcol(d)}"></i></u></div>`).join('')}</section>
     ${Object.keys(D).length > 1 ? `<section class="sec"><h2>${_('Today’s attempts by drill', '今天的出手分配')}</h2><div class="hd card" style="gap:22px"><div style="flex:0 0 190px">${donutSVG(Object.entries(D).map(([d, v]) => ({ name: dname(d), v, c: dcol(d) })))}</div><div style="flex:1 1 150px">${Object.entries(D).map(([d, v]) => `<p><i style="display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:8px;background:${dcol(d)}"></i>${h(dname(d))} · ${v} (${pct(v, T.n)})</p>`).join('')}</div></div></section>` : ''}</div></div></div></div>`
       : `<div class="band"><div class="in"><section class="card">${guideCard()}</section></div></div>`}`;
-    $('#go').onclick = start; onLang(); if ($('#gl')) $('#gl').onclick = () => location.hash = 'log';
+    $('#go').onclick = start; $('#gf').onclick = () => location.hash = 'form'; onLang(); if ($('#gl')) $('#gl').onclick = () => location.hash = 'log';
   },
+
+  form() { Form.views.page(V, U); },
+
+  card() { Card.page(V, U); },
 
   log() {
     const f = () => { const q = ui.logQ.trim().toLowerCase(), a = Store.list().filter(s => !q || [dname(s.drill), pname(s.player), s.place, s.note, ...(s.tags || [])].join(' ').toLowerCase().includes(q)); let m = ''; return a.slice(0, 200).map(s => { const k = new Date(s.start).toLocaleDateString(loc(), { year: 'numeric', month: 'long' }), t = k !== m ? `<h2 style="margin:26px 0 4px">${m = k}</h2>` : ''; return t + sessRow(s); }).join('') || `<p class="mut" style="padding:24px 0">${q ? _('Nothing matches that search.', '找不到符合的紀錄。') : _('No workouts yet. Your first one will show up here.', '還沒有紀錄。投完第一次後會出現在這裡。')}</p>`; };
-    V.innerHTML = `<div class="band"><div class="in"><h1>${_('Workouts', '紀錄')}</h1><label style="margin-top:18px">${_('Search drill, player, place or tag', '搜尋項目、球員、場地或標籤')}<input id="lq" type="search" value="${h(ui.logQ)}"></label><div id="ll">${f()}</div></div></div>`;
-    $('#lq').oninput = e => { ui.logQ = e.target.value; $('#ll').innerHTML = f(); };
+    V.innerHTML = `<div class="band"><div class="in"><div class="hd"><h1>${_('Workouts', '紀錄')}</h1><button id="lf">${_('Form checks', '動作檢查')}</button></div><label style="margin-top:18px">${_('Search drill, player, place or tag', '搜尋項目、球員、場地或標籤')}<input id="lq" type="search" value="${h(ui.logQ)}"></label><div id="ll">${f()}</div></div></div>`;
+    $('#lf').onclick = () => location.hash = 'form'; $('#lq').oninput = e => { ui.logQ = e.target.value; $('#ll').innerHTML = f(); };
   },
 
   progress() {
@@ -121,7 +126,7 @@ const views = {
     <section class="sec"><h2>${_('Data', '資料')}</h2><p class="mut">${Store.cloud ? _('Your stats sync to your account.', '數據已同步到你的帳號。') : self.claude ? _('Your stats are on this device. They sync to your account when you’re signed in.', '數據目前存在這台裝置，登入後會同步到你的帳號。') : _('Your stats are saved in this browser only, with no account. Export a backup now and then, and use it to move to another device.', '數據只存在這個瀏覽器裡，不需要帳號。記得偶爾匯出備份，換裝置時也用它搬資料。')} ${_('Videos stay on the device that recorded them and are never uploaded.', '錄影只留在拍攝的那台裝置，不會上傳。')}</p><p class="mut" id="use"></p><div class="acts"><button id="bx">${_('Export backup', '匯出備份')}</button><button id="bi">${_('Import backup', '匯入備份')}</button><button id="cv">${_('Delete all videos', '刪除所有錄影')}</button></div></section></div></div></div></div>`;
     onLang(); $('#mf').onclick = () => $('#pick').click(); $('#mm').onclick = Live.manual; $('#md').onclick = Live.demo; if ($('#cp')) $('#cp').onchange = e => { c.player = e.target.value; sv(); };
     V.querySelectorAll('[data-n]').forEach(e => e.onchange = () => { c.players[e.dataset.n].name = e.value.trim() || _('Player', '球員'); sv(); }); V.querySelectorAll('[data-h]').forEach(e => e.onchange = () => { c.players[e.dataset.h].hand = e.value; sv(); });
-    V.querySelectorAll('[data-x]').forEach(e => sure(e, again(), () => { const [p] = c.players.splice(e.dataset.x, 1); if (c.player === p.id) c.player = c.players[0].id; sv(); route(); }));
+    V.querySelectorAll('[data-x]').forEach(e => sure(e, again(), () => { const [p] = c.players.splice(e.dataset.x, 1); Clips.remove('card-' + p.id); if (c.player === p.id) c.player = c.players[0].id; sv(); route(); }));
     V.querySelectorAll('[data-dx]').forEach(e => sure(e, again(), () => { c.custom.splice(e.dataset.dx, 1); sv(); route(); }));
     $('#pa').onclick = () => { c.players.push({ id: uid('p'), name: _('Player ', '球員 ') + (c.players.length + 1), hand: 'r' }); sv(); route(); };
     $('#df').onsubmit = e => { e.preventDefault(); const v = $('#dn').value.trim(); if (v && !c.custom.includes(v)) { c.custom.push(v); sv(); route(); } };
@@ -139,7 +144,8 @@ const views = {
     V.innerHTML = `<div class="band"><div class="in"><div class="hd"><div class="hd" style="flex-wrap:nowrap"><span class="av">${h([...nm][0] || '')}</span><div><p><b>${h(nm)}</b></p><small class="mut">${demo ? _('Demo result, not saved', '示範結果，不會儲存') : h([when(s.start), dur(s.secs), s.place].filter(Boolean).join(' · '))}</small></div></div>${demo ? '' : `<button id="ed">${_('Edit', '編輯')}</button>`}</div>
     <h1 style="margin:22px 0 4px">${h(dname(s.drill))}</h1>${(s.tags || []).length ? `<p class="mut">${s.tags.map(t => '#' + h(t)).join('  ')}</p>` : ''}${s.note ? `<p style="margin-top:6px">${h(s.note)}</p>` : ''}
     <div class="stats" style="margin:22px 0 28px">${S3(T.m, T.n)}</div>
-    ${T.n || B ? `<button class="pri" id="rp" style="width:100%;min-height:54px;margin-bottom:28px">${_('Export report', '輸出投籃報告')}</button>` : ''}
+    ${T.n || B ? `<div class="outs">${T.n && Finale.ok() ? `<button class="pri" id="fi">${_('Play finale', '播放結束動畫')}</button>` : ''}${at.length && Finale.ok() ? `<button id="r3">${_('3D replay', '3D 回放')}</button>` : ''}<button ${T.n && Finale.ok() ? '' : 'class="pri" '}id="rp">${_('Export report', '輸出投籃報告')}</button></div>` : ''}
+    ${demo ? '' : Card.link(s.player, s.id)}
     ${!T.n ? s.rec ? `<p class="card">${_('No shots were counted, but the whole video is saved. You can analyse it again below, or send it out.', '這次沒有算到投籃，但整段影片都有留下來。可以在下面重新分析，或把影片傳出去。')}</p>` : '' : at.length ? `${courts(sh, s.court)}${unk ? `<p class="mut sm" style="margin-top:10px">${_(`${shotsN(unk)} without a location. Tap a shot below to add one.`, `有 ${unk} 球沒有位置，不在圖上。點下面的投籃可以補。`)}</p>` : ''}
     ${s.tier === 'est' ? `<p class="mut sm" style="margin-top:10px">${_('Spots are estimated from this camera angle and can be off by about half a metre to a metre. Shots near a line may count in the wrong zone. Tap a shot below to fix its spot.', '這次的投籃點是推估的，大約會差半公尺到一公尺，靠近線的球可能會算到隔壁區。點下面的投籃可以修正位置。')}</p>` : ''}
     <div class="stats s" style="margin-top:28px">${split.map(([n, m, k]) => `<div><b class="num">${pct(m, k)}</b>${n} ${m}/${k}</div>`).join('')}</div>` : `<p class="card">${_('This camera spot only tracked makes and misses. For a shot map and heat zones, set the camera at half court with the paint in frame, or choose Estimate my spots before you start.', '這次的鏡頭位置只測得到命中和沒進。想要投籃點和熱區，請把鏡頭放在中線並拍到整個禁區，或在開始前選「推估投籃點」。')}</p>`}
@@ -161,6 +167,15 @@ const views = {
         why: M.known && { svg: missSVG(M), ...whySay(M), known: _(`${M.known} of ${M.all} misses could be judged`, `沒進的 ${M.all} 球裡，${M.known} 球看得出方向`) }, drib: B && dribs(s, B, runs), moves: moveRows(s), form: [...tiles, ...(R.length ? [[_('Release time', '出手時間'), mean(R.map(r => r.v)).toFixed(2), _('s', '秒')]] : [])].map(t => t.slice(0, 3)), arcs: arcsSVG(sh),
         notes: [at.length && unk && _(`${shotsN(unk)} without a location, not shown on the maps.`, `有 ${unk} 球沒有位置，不在圖上。`), at.length && s.tier === 'est' && _('Spots are estimated and can be off by about half a metre to a metre.', '投籃點是推估的，大約會差半公尺到一公尺。'), ub && _(`${shotsN(ub)} marked not sure.`, `有 ${ub} 球判斷不確定。`), tiles.length && _('Form is estimated from video.', '投籃姿勢是從影片推估的。')].filter(Boolean),
       });
+    }
+    if ($('#fi')) {
+      const med = a => a.length ? Math.round(a[a.length >> 1]) : null, z = {}; for (const q of at) { const o = z[zoneOf(c, q.x, q.y)] ||= { m: 0, n: 0 }; o.n++; o.m += q.m; } const top = Object.entries(z).filter(e => e[1].n > 2 && e[1].m).sort((a, b) => b[1].m / b[1].n - a[1].m / a[1].n || b[1].n - a[1].n)[0], own = nm !== _('Me', '我'), rnd = (a, k = 1) => a.length ? Math.round(mean(a) * k) / k : null;
+      const data = { name: own ? nm : dname(s.drill), title: own ? dname(s.drill) : dur(s.secs), jersey: own ? nm : '', date: new Date(s.start).toLocaleString(loc(), { year: 'numeric', month: _('short', 'numeric'), day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }), hand: Store.cfg.players.find(p => p.id === s.player)?.hand || 'r', court: s.court, m: T.m, n: T.n, start: s.start,
+        form: { r: rnd(R.map(q => q.v), 100), e: rnd(E), k: rnd(K), j: med(J), d: med(D), a: rnd(A), p: rnd(P, 10) }, dist: mean(at.map(q => Math.hypot(q.x, q.y))), shots: at.slice(-400).map(q => ({ x: q.x, y: q.y, m: q.m })), best: top && { name: zname(top[0]), ...top[1] }, split: at.length ? split : [] };
+      const far = sh.map((q, i) => ({ q, i })).filter(o => o.q.x != null).slice(-400), shots = far.map(({ q, i }) => { const o = { no: i, name: Moves.title(c, q) || areaName(c, q), why: !q.m && Miss.title(q.i) }; for (const k of 'xymiaprekjdg') if (q[k] != null) o[k] = q[k]; return o; }), top3 = f => shots.map((q, k) => [k, Math.hypot(q.x, q.y)]).filter(o => f(shots[o[0]])).sort((a, b) => b[1] - a[1])[0]?.[0];
+      data.replay = shots.length ? { name: data.name, jersey: data.jersey, date: data.date, start: s.start, hand: data.hand, court: s.court, form: data.form, all: sh.map(q => q.m), shots, hero: top3(q => q.m) ?? top3(() => 1) } : null; // 開場放最遠的那顆進球
+      if ($('#r3')) $('#r3').onclick = () => Replay.play(data.replay);
+      $('#fi').onclick = () => playFinale(data); if (Live.fresh === s.id) { Live.fresh = null; if (!matchMedia('(prefers-reduced-motion:reduce)').matches) playFinale(data); }
     }
     if ($('#go')) $('#go').onclick = start; $('.shots').onclick = e => { const b = e.target.closest('[data-i]'); if (b) editShot(s, +b.dataset.i, sv, demo); };
     if (demo) return; sure($('#del'), again(), () => { Store.remove(s.id); location.hash = 'log'; }); $('#ed').onclick = () => editSess(s, sv);
@@ -184,9 +199,42 @@ async function videoBox(s) {
 }
 
 // 分享選單要緊接著點擊才叫得出來，所以檔案一定要先準備好；不能分享的瀏覽器就直接下載
-async function sendFile(f) {
+self.sendFile = async function sendFile(f) {
   const down = () => { const a = document.createElement('a'), u = URL.createObjectURL(f); a.href = u; a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
   if (!navigator.canShare?.({ files: [f] })) return down(); try { await navigator.share({ files: [f] }); } catch (e) { if (e.name !== 'AbortError') down(); }
+};
+// 結束動畫：全螢幕播放，播完可以重看或存成影片
+async function playFinale(d) {
+  if ($('#fin')) return; const E = document.createElement('div'); E.id = 'fin'; E.setAttribute('role', 'dialog'); E.setAttribute('aria-modal', 'true'); E.setAttribute('aria-label', _('Finale', '結束動畫'));
+  E.innerHTML = `<canvas></canvas><p id="fw">${_('Getting your finale ready…', '正在準備結束動畫…')}</p><div class="ft"><button id="fm" hidden></button><button id="fx">${_('Skip', '略過')}</button></div><div class="fb" hidden></div>`; document.body.append(E); document.body.style.overflow = 'hidden'; $('#fx').focus();
+  const cv = $('canvas', E), box = $('.fb', E); let film = null, raf = 0, t = 0, last = 0, slow = 0, busy = 0, w = 0, src = null, ac = null, job = null, file = null, gone = false, quiet = !Store.cfg.sound;
+  const mute = () => { try { src?.stop(); } catch {} src = null; };
+  const sound = () => { mute(); if (quiet || !ac || !film?.score || ac.state !== 'running' || t >= film.dur || !raf) return; src = ac.createBufferSource(); src.buffer = film.score; src.connect(ac.destination); src.start(0, t); };
+  const label = () => { const b = $('#fm'); b.hidden = false; b.textContent = quiet ? _('Sound off', '聲音關') : _('Sound on', '聲音開'); b.setAttribute('aria-pressed', !quiet); };
+  const close = () => { gone = true; if (job) job.stop = true; cancelAnimationFrame(raf); mute(); ac?.close().catch(() => {}); if (film && !busy) film.st.free(); film = null; document.removeEventListener('visibilitychange', vis); removeEventListener('keydown', esc); removeEventListener('hashchange', left); E.remove(); document.body.style.overflow = ''; $('#fi')?.focus(); };
+  const here = location.hash, left = () => { if (location.hash !== here) close(); }; // 剛練完換頁的通知會晚一步到，不能把動畫關掉
+  const esc = e => { if (e.key === 'Escape') close(); }, vis = () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; mute(); } else if (film && !job && t < film.dur) run(); };
+  const fit = q => { const k = Math.min(innerWidth / Finale.W, innerHeight / Finale.H); w = Math.round(Math.min(Finale.W, Finale.W * k * devicePixelRatio) * q / 4) * 4; cv.width = w; cv.height = Math.round(w * 16 / 9); film.st.resize(w); };
+  const tick = now => { // 手機跟不上就把畫質降一級，不要卡
+    const dt = (now - last) / 1000; last = now; t = Math.min(film.dur, t + Math.min(dt, .5)); if (dt > .045 && w > 420) { if (++slow > 12) { slow = 0; fit(w / Finale.W > .7 ? .72 : .5); } } else slow = Math.max(0, slow - .25);
+    Finale.show(film, t, cv.getContext('2d', { alpha: false })); if (t < film.dur) raf = requestAnimationFrame(tick); else { raf = 0; menu(); }
+  };
+  const run = () => { box.hidden = true; E.classList.remove('end'); $('#fx').textContent = _('Skip', '略過'); cancelAnimationFrame(raf); last = performance.now(); raf = requestAnimationFrame(tick); sound(); };
+  const menu = () => { box.hidden = false; E.classList.add('end'); $('#fx').textContent = _('Close', '關閉'); box.innerHTML = `${Film.ok() ? `<button class="pri" id="fs">${file ? _('Save or send', '儲存或傳送') : _('Save as video', '存成影片')}</button>` : ''}${d.replay ? `<button id="f3">${_('3D replay', '3D 回放')}</button>` : ''}<button id="fr">${_('Replay', '重播')}</button>`; if ($('#f3')) $('#f3').onclick = () => { close(); Replay.play(d.replay); }; $('#fr').onclick = () => { t = 0; run(); }; if ($('#fs')) $('#fs').onclick = () => file ? sendFile(file) : save(); };
+  const save = async () => {
+    const me = job = { stop: false }; let wake = null, pc = -1; busy = 1; box.innerHTML = `<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="${_('Progress', '進度')}"><i></i></div><p>${_('Making your video. Keep this page open.', '影片製作中，請先不要離開這個畫面。')}</p><button id="fc">${_('Cancel', '取消')}</button>`; $('#fc').onclick = () => { me.stop = true; };
+    navigator.wakeLock?.request('screen').then(q => { if (job === me) wake = q; else q.release(); }).catch(() => {}); const f = film;
+    try {
+      const b = await Finale.make(f, { stop: () => me.stop, on: p => { const n = Math.floor(p * 100); if (gone || n === pc) return; pc = n; $('.prog i', E).style.width = n + '%'; $('.prog', E).setAttribute('aria-valuenow', n); } }), p = n => String(n).padStart(2, '0'), q = new Date(d.start);
+      file = new File([b], `hothand-finale-${q.getFullYear()}${p(q.getMonth() + 1)}${p(q.getDate())}-${p(q.getHours())}${p(q.getMinutes())}.${/webm/.test(b.type) ? 'webm' : 'mp4'}`, { type: b.type });
+    } catch (e) { if (e.message !== 'stop') { console.warn('finale', e); if (!gone) toast(_('The video couldn’t be made. Try again.', '影片沒有做成功，請再試一次。')); } }
+    finally { busy = 0; job = null; wake?.release?.(); if (gone) f.st.free(); else { fit(1); Finale.show(film, film.dur, cv.getContext('2d', { alpha: false })); menu(); } }
+  };
+  $('#fx').onclick = close; addEventListener('keydown', esc); addEventListener('hashchange', left); document.addEventListener('visibilitychange', vis);
+  try { ac = new (self.AudioContext || self.webkitAudioContext)(); ac.onstatechange = () => { if (!gone && raf) sound(); }; } catch {}
+  E.addEventListener('pointerup', () => { if (ac?.state !== 'running') ac?.resume().catch(() => {}); }); $('#fm').onclick = () => { quiet = !quiet; label(); sound(); };
+  try { const f = await Finale.open(d); if (gone) return f.st.free(); film = f; if (ac) film.score = await Finale.score(f.pl).catch(() => null); if (gone) return; fit(1); Finale.show(film, 0, cv.getContext('2d', { alpha: false })); $('#fw').remove(); if (film.score) label(); if (!document.hidden) run(); }
+  catch (e) { console.warn('finale', e); if (!gone) { close(); toast(_('The finale couldn’t be loaded. Check your connection and try again.', '結束動畫載入失敗，請確認網路後再試一次。')); } }
 }
 // 儲存影片：先選要哪些球、要不要彈道線
 function saveVideo(s, f) {
@@ -262,13 +310,13 @@ let shown = '';
 self.route = function route() {
   if (location.hash.startsWith('#j=')) Duo.invite(location.hash.slice(3));
   const k = location.hash.slice(1) || 'home', y = scrollY, v = views[k] && k !== 'sess' ? k : null; document.documentElement.lang = _('en', 'zh-Hant');
-  $('#nav').innerHTML = [['home', _('Home', '首頁')], ['log', _('Workouts', '紀錄')], 0, ['progress', _('Progress', '進步')], ['me', _('Me', '我的')]].map(q => q ? `<a href="#${q[0]}" ${(v || (Store.all[k] ? 'log' : '')) === q[0] ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24">${I[q[0]]}</svg><span>${q[1]}</span></a>` : `<button id="nb"><i></i><span>${_('Start', '開始')}</span></button>`).join(''); $('#nb').onclick = start;
-  if (k === 'demo' && Live.demoSession) views.sess(Live.demoSession, true); else if (Store.all[k]) views.sess(Store.all[k]); else views[v || 'home']();
+  $('#nav').innerHTML = [['home', _('Home', '首頁')], ['log', _('Workouts', '紀錄')], 0, ['progress', _('Progress', '進步')], ['me', _('Me', '我的')]].map(q => q ? `<a href="#${q[0]}" ${(v || (Store.all[k] || Form.get(k) ? 'log' : '')) === q[0] ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24">${I[q[0]]}</svg><span>${q[1]}</span></a>` : `<button id="nb"><i></i><span>${_('Start', '開始')}</span></button>`).join(''); $('#nb').onclick = start;
+  if (k === 'demo' && Live.demoSession) views.sess(Live.demoSession, true); else if (Store.all[k]) views.sess(Store.all[k]); else if (Form.get(k)) Form.views.one(V, U, Form.get(k)); else views[v || 'home']();
   scrollTo(0, shown === k ? y : 0); shown = k;
 };
 const route = self.route;
 addEventListener('hashchange', route);
-Store.on = () => { if (!Live.on && !document.querySelector('dialog[open]') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) route(); };
+Store.on = () => { if (!Live.on && !Form.on && !document.querySelector('dialog[open]') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) route(); };
 $('#bak').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) restore(f); };
 $('#pick').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) Live.file(f); };
 const tip = $('#tip'), showTip = e => { const t = e.target.closest?.('[data-tip]'); tip.hidden = !t; if (t) { tip.textContent = t.dataset.tip; const w = tip.offsetWidth / 2 + 6; tip.style.left = Math.max(w, Math.min(innerWidth - w, e.clientX)) + 'px'; tip.style.top = e.clientY + 'px'; } };
