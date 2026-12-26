@@ -10,7 +10,7 @@ const Moves = (() => {
   class Tracker {
     constructor(det) { this.hits = []; this.way = []; this.shots = 0; this.ends = []; this.album = []; this.snap = -9; this.bind(det); }
     // 重新對準後會換一個偵測器，已經數到的運球要留著
-    bind(det) { this.det = det; this.F = []; this.at = null; this.color = null; this.seen = []; this.odd = 0; det.onshift = (a, b) => { for (const f of this.F) { for (const q of f.c) q.x += a, q.bx += a, q.y += b, q.f += b; for (const q of f.men) q.x += a, q.x0 += a, q.x1 += a, q.y0 += b, q.y1 += b; } for (const q of this.hits) q.x += a; for (const f of this.way) for (const q of f.men) q.x += a, q.y += b; for (const f of this.album) for (const q of f.p) q.x += a, q.y += b; }; }
+    bind(det) { this.det = det; this.F = []; this.at = null; this.color = null; this.seen = []; this.odd = 0; det.onshift = (a, b) => { for (const f of this.F) { for (const q of f.c) q.x += a, q.bx += a, q.y += b, q.f += b; for (const q of f.men) q.x += a, q.x0 += a, q.x1 += a, q.y0 += b, q.y1 += b; } for (const q of this.hits) q.x += a, q.f += b; for (const f of this.way) for (const q of f.men) q.x += a, q.y += b; for (const f of this.album) for (const q of f.p) q.x += a, q.y += b; }; }
 
     // 每一格呼叫一次，在 det.process 之後。回傳這一格有沒有新的落地
     see(px, t) {
@@ -136,7 +136,7 @@ const Moves = (() => {
       }
       const near = g => Math.abs(g.xc - g.bx) < 1.1 * g.m, go = (g, k, near = k) => Math.abs(g.u) < k || Math.abs(g.u - Math.max(-6, Math.min(6, this.speed({ x: g.bx, m: g.m }, g.tc)))) < near, take = (t, w, a, b) => {
         const g = a || b, up = Math.max(a?.rise || 0, b?.rise || 0); if (!(t > from && t <= to) || (up < .47 || !this.ball(a, b)) && !this.vee(a, b)) return;
-        found.push({ t, up, x: g.xc, m: g.m, s: a && b ? w + 2 - Math.abs(a.xc - b.xc) / a.m * 2 : w, w, two: !!(a && b), vd: a?.v || 0, vu: b?.v || 0 });
+        found.push({ t, up, x: g.xc, f: g.f, m: g.m, s: a && b ? w + 2 - Math.abs(a.xc - b.xc) / a.m * 2 : w, w, two: !!(a && b), vd: a?.v || 0, vu: b?.v || 0 });
       };
       for (const a of down) if (near(a) && go(a, 3)) for (const b of up) {
         if (Math.abs(a.tc - b.tc) > .06 || Math.abs(a.xc - b.xc) > .3 * a.m || Math.min(a.rise, b.rise) < .25) continue; let w = a.w + b.w; if (a.pts[0][1] === b.pts[0][1]) w -= a.pts[0][1].w; else if (a.pts[0][0] >= b.pts[0][0]) continue;
@@ -224,19 +224,26 @@ const Moves = (() => {
       }
       return way[0].t - 2.5; // 更早的畫面跟丟了
     }
+    // 這一下是在他腳邊拍的，不是旁邊的人：落地的地方要跟他站的地方差不多遠近，旁邊也沒有別人近得多。dt 是和這個位置差多久
+    mine(q, p, dt) {
+      const far = o => Math.hypot(q.x - o.x, 1.5 * (q.f - o.y)) / o.m, d = far(p); if (dt < .3 && Math.abs(q.f - p.y) > .6 * p.m) return false; if (d < .5) return true;
+      const f = this.way.reduce((o, f) => Math.abs(f.t - q.t) < Math.abs(o.t - q.t) ? f : o); if (Math.abs(f.t - q.t) > .1) return true;
+      return !f.men.some(o => Math.hypot(o.x - p.x, o.y - p.y) > .5 * p.m && far(o) < d - .4);
+    }
     // 出手前這個人從開始做動作到出手運了幾次。中間停太久，前面的就不是同一個動作
     // seen 是最後看到這個人的時間（出手時可能已經退到畫面邊緣外）
-    before(t0, box, m, seen = t0) {
+    before(t0, box, m, seen = t0, sure = false) {
       const way = box && this.trail(seen, box.fx, box.y1, m), last = Math.max(-9, ...this.ends.filter(t => t < t0 - .5)), from = Math.max(last + .4, way?.length > 4 ? this.start(way, t0) : t0 - 8), run = [];
       const at = t => way.reduce((o, q) => Math.abs(q.t - t) < Math.abs(o.t - t) ? q : o), h = this.hits.filter(q => q.t > from && q.t < t0 - .35).reverse(); // 最後一次落地到出手，球要先回到手上再舉起來
       for (const q of h) {
         const gap = (run[0]?.t ?? t0) - q.t; if (gap > (run.length ? 1.7 : 2.3)) break; let near;
-        if (way?.length > 4) { const p = at(q.t), k = q.m / p.m, dt = Math.abs(p.t - q.t); near = dt < 2.5 && Math.abs(q.x - p.x) < (1 + (dt > .5 ? dt : 0)) * p.m && k < 1.9 && k > .55; }
+        if (way?.length > 4) { const p = at(q.t), k = q.m / p.m, dt = Math.abs(p.t - q.t); near = dt < 2.5 && Math.abs(q.x - p.x) < (1 + (dt > .5 ? dt : 0)) * p.m && k < 1.9 && k > .55 && this.mine(q, p, dt); }
         else { const k = m ? q.m / m : 1; near = k < 1.5 && k > .65 && (!box || Math.abs(q.x - box.fx) / q.m < 1.3 + 3 * (t0 - q.t)); }
+        if (sure && !(way?.length > 4 && Math.abs(at(q.t).t - q.t) < .3)) near = false; // 不知道是誰投的時候更要小心：運球那一刻要真的看到這個人在旁邊
         if (!near) continue;
         if (run[0]?.t - q.t < .26) { if (q.s > run[0].s) run[0] = q; } else run.unshift(q); // 同一個人不可能運這麼快，是同一次落地
       }
-      return { run, from };
+      return { run, from, lost: !(way?.length > 4) && this.way.some(f => f.t > t0 - 2.5 && f.t < t0 && f.men.length > 1) }; // lost：跟不到這個人，旁邊又有別人，分不出是誰在運球
     }
 
     // 判斷這次出手的動作。place：這個鏡頭位置測得到站位
@@ -244,7 +251,7 @@ const Moves = (() => {
       const { det } = this, out = { n: null, w: null, run: [] }; this.shots++; this.ends.push(Math.min(e.t, e.t0 + 1.6)); // 球還在飛的時候手上沒有球，上一球到框之後才可能運下一球
       const done = o => { if (!o) return; o.run.forEach(q => q.own = true); out.n = o.run.length; out.run = o.run.map(q => q.t); out.from = o.from; };
       if (!e.box) { // 不確定是誰投的：那時場上的人裡，剛運完球的那一個。都沒有運球就不說
-        const all = [0, .4, .8, 1.2, 1.6].flatMap(d => { const f = this.way.findLast(q => q.t <= e.t0 - d); return f && f.t > e.t0 - d - .2 ? f.men.map(p => this.before(e.t0, { fx: p.x, y1: p.y }, p.m, f.t)) : []; }).filter(o => o.run.length);
+        const all = [0, .4, .8, 1.2, 1.6].flatMap(d => { const f = this.way.findLast(q => q.t <= e.t0 - d); return f && f.t > e.t0 - d - .2 ? f.men.map(p => this.before(e.t0, { fx: p.x, y1: p.y }, p.m, f.t, true)) : []; }).filter(o => o.run.length);
         done(all.sort((a, b) => b.run.at(-1).t - a.run.at(-1).t || b.run.length - a.run.length)[0]); return out;
       }
       const h0 = e.box.y1 - e.box.y0, tr = []; let x = e.box.fx, y = e.box.y1;
@@ -253,7 +260,7 @@ const Moves = (() => {
         for (const p of f.p) { const q = Math.hypot(p.fx - x, (p.y1 - y) * 1.5); if (q < d) { d = q; b = p; } }
         if (b) { x = b.fx; y = b.y1; tr.push([f.t, x, y]); }
       }
-      done(this.before(e.t0, e.box, this.scale({ fx: e.box.fx, y0: e.box.y0, y1: e.box.y1 }, e.t0))); const { run } = out;
+      const o = this.before(e.t0, e.box, this.scale({ fx: e.box.fx, y0: e.box.y0, y1: e.box.y1 }, e.t0)); if (!o.lost) done(o); const { run } = out;
       if (!place || !det.H || tr.length < 8) return out;
       const at = (a, b) => { const v = tr.filter(q => q[0] >= e.t0 + a && q[0] <= e.t0 + b); return v.length > 1 ? Vision.project(det.H, med(v.map(q => q[1])), med(v.map(q => q[2]))) : null; };
       const far = (p, q) => p && q ? Math.hypot(p[0] - q[0], p[1] - q[1]) : null, Z = at(-2.3, -1.9), A = at(-1.5, -1.2), B = at(-1.25, -1.05), C = at(-1, -.8), D = at(-.6, -.42) || at(-.42, -.25); // 出手前 .35 秒左右就起跳，腳離地後看起來會變遠，所以只看起跳前

@@ -7,6 +7,8 @@ Basketball shot tracker that runs in the browser. Point your phone at the hoop a
 - Live camera needs HTTPS and works best in Safari or Chrome on a phone. You can also import a video.
 - **Two phones (optional).** After the first phone finds the hoop, tap *Add a second phone*, scan its code with the second phone, then show the second phone's code to the first. They connect directly over the same Wi-Fi or hotspot. Only numbers are sent, never video, and no server is involved. The second phone double-checks makes and measures form from the side.
 - Frames are analysed in background workers (`engine.js`), so the picture plays like a normal recording. Browsers without worker canvas support run the same code in the page.
+- Imported videos are decoded frame by frame (`reel.js`), so no frame is skipped on a slow device and the same video gives the same result every time. If the browser can't decode the file this way, it is analysed while it plays.
+- Shot spots need the painted court lines. If someone is standing on them when you start, the app keeps looking and switches spots on once it can line up the court.
 - Every camera session keeps its video on the device, even when no hoop or shot was found. Open the workout to save, send or re-analyse it.
 - Save the full video, every shot, only makes or only misses, with or without the ball path line (`film.js`). Clips are cut on the device with WebCodecs (iOS 16.4 or later).
 - **Export report** on a workout turns it into one tall picture (`report.js`), ready to save to Photos or send. It is drawn on the device.
