@@ -72,7 +72,7 @@ const Duo = (() => {
   const can = k => !!N?.on && !N.side && (k === 'form' ? !!N.peer.body : /spots|arc/.test(k) ? /full|wing/.test(N.peer.tier) : false);
   function card() {
     if (N?.on) { const p = N.peer; return `<div class="est"><p>${_('Second phone connected.', '第二台已連線。')} ${p.hoop ? _('It sees the hoop and double-checks every shot.', '它看得到籃框，每一球都會再判斷一次。') : _('It can’t see the hoop, so it won’t check makes.', '它看不到籃框，所以不會幫忙判斷進球。')} ${p.body ? _('It can see you, so it measures your form.', '它看得到你，會測投籃姿勢。') : _('It can’t see a player yet.', '它還沒看到人。')}</p></div>`; }
-    return `<div class="est" style="margin-top:12px"><p id="rDuoP">${_('Have another phone? Put it at the side to double-check makes and measure your form.', '有第二台手機嗎？放在側面，可以再確認一次進球，也能測姿勢。')}</p><button id="rDuo">${_('Add a second phone', '加入第二台裝置')}</button></div>`;
+    return `<div class="est" style="margin-top:12px"><p id="rDuoP">${_('Have another phone? Put it at the side to double-check makes and measure your form. It also keeps a replay of every shot’s motion.', '有第二台手機嗎？放在側面，可以再確認一次進球，也能測姿勢，還會存下每一球的動作回放。')}</p><button id="rDuo">${_('Add a second phone', '加入第二台裝置')}</button></div>`;
   }
 
   // 球落到籃框高度的時間：兩台用這個時間點來對球，比出手時間準
@@ -103,7 +103,7 @@ const Duo = (() => {
   let mine = [], wait = [], formed = new WeakSet();
   function shot(L, e, s) {
     if (!N?.on || N.side || L.src !== 'camera') return; const m = { L, s, ...packShot(e, L.det, L.tier) }; mine.push(m); if (mine.length > 12) mine.shift();
-    send({ k: 'ask', id: e.t0, t0: e.t0 + N.off + N.lag, hand: Store.cfg.players.find(p => p.id === L.s.player)?.hand === 'l' ? 'l' : 'r' });
+    send({ k: 'ask', id: e.t0, t0: e.t0 + N.off + N.lag, hand: Store.cfg.players.find(p => p.id === L.s.player)?.hand === 'l' ? 'l' : 'r', m: s.m }); m.told = s.m;
     const i = wait.findIndex(w => Math.abs(w.h - m.h) < .6); if (i >= 0) merge(m, wait.splice(i, 1)[0]);
   }
   const note = (L, k) => { const d = L.s.duo ||= { n: 0, f: 0, a: 0 }; d[k]++; };
@@ -168,7 +168,8 @@ const Duo = (() => {
     const L = Live.state; if (!L?.side || !S) return;
     if (m.k === 'ping' && num(m.a)) send({ k: 'pong', a: m.a, b: now() });
     else if (m.k === 'hi') { if (COURTS[m.court]) L.s.court = m.court; L.net = m.net !== false; L.eng?.set({ net: L.net }); }
-    else if (m.k === 'run') { S.idle = !m.on && !m.first; if (S.idle) L.run = false; else if (L.step === 'run') L.run = true; }
+    else if (m.k === 'res' && num(m.id)) Form.side.made(m.id, m.m);
+    else if (m.k === 'run') { if (m.on) Form.side.begin(L); S.idle = !m.on && !m.first; if (S.idle) L.run = false; else if (L.step === 'run') L.run = true; }
     else if (m.k === 'sc' && num(m.m) && num(m.n)) S.score = [m.m | 0, m.n | 0];
     else if (m.k === 'ask' && num(m.t0) && num(m.id)) measure(m);
   }
@@ -179,19 +180,23 @@ const Duo = (() => {
     if (!S || S.idle || !N?.on || !Pose.ready || L.step === 'join') return; const v = L.el, w = v.videoWidth, hh = v.videoHeight; if (!w) return;
     const cut = (r, b) => { const c = r.cv.getContext('2d', { willReadFrequently: true }); c.fillStyle = '#000'; c.fillRect(0, 0, 192, 192); c.drawImage(v, b.x, b.y, b.s, b.s, 0, 0, 192, 192); return r; }, blank = () => ({ cv: Object.assign(document.createElement('canvas'), { width: 192, height: 192 }) });
     while (S.ring.length && (S.ring[0].t < t - 5 || S.ring[0].t > t)) S.pool.push(S.ring.shift());
-    if (S.box && (!S.ring.length || t - S.ring.at(-1).t >= .028)) S.ring.push(Object.assign(cut(S.pool.pop() || blank(), S.box), S.box, { t }));
+    const see = S.box || S.old; if (see && (!S.ring.length || t - S.ring.at(-1).t >= .028)) S.ring.push(Object.assign(cut(S.pool.pop() || blank(), see), see, { t })); // 出手那一下常看不清楚：重新找人的時候先照原來的範圍繼續存
     if (S.busy || t - S.last < .2) return; S.busy = true; S.last = t;
     const m = Math.min(w, hh), n = Math.max(1, Math.ceil((Math.max(w, hh) / m - 1) / .4) + 1), i = S.k++ % n, o = n > 1 ? (Math.max(w, hh) - m) * i / (n - 1) : 0, b = S.box || { x: w > hh ? o : 0, y: w > hh ? 0 : o, s: m };
-    Pose.points(cut(S.probe ||= blank(), b).cv).then(p => { const q = around(p, b); if (q) { S.box = q; S.miss = 0; S.seen = now(); } else if (S.box && ++S.miss > 4) S.box = null; }).catch(e => console.warn('follow', e)).finally(() => S.busy = false);
+    Pose.points(cut(S.probe ||= blank(), b).cv).then(p => { let q = around(p, b); if (!S.box) { // 畫面有好幾個人時，每一塊都看過再挑最大的那個
+        if (q && !(S.best?.s > q.s)) S.best = q; q = null; if ((S.k - 1) % n === n - 1) { q = S.best; S.best = null; }
+      } if (q) { S.box = q; S.miss = 0; S.seen = now(); } else if (S.box && ++S.miss > 4) { S.old = S.box; S.box = null; } }).catch(e => console.warn('follow', e)).finally(() => S.busy = false);
   }
+  // 第二台點一下畫面，改跟那個人
+  function aim(L, p) { const w = L.el.videoWidth, hh = L.el.videoHeight, s = Math.min(w, hh) * .7; if (S && w) { S.box = { x: p[0] * w - s / 2, y: p[1] * hh - s / 2, s }; S.miss = 0; } }
   // 骨架可信才跟；框要留空間給舉高的手和移動
   function around(p, b) {
     if ([5, 6, 11, 12].reduce((s, i) => s + p[i][2], 0) / 4 < .3) return null; const a = p.filter(q => q[2] > .25), X = a.map(q => q[0]), Y = a.map(q => q[1]), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y), tall = Math.max(y1 - y0, x1 - x0); if (a.length < 9 || tall < .12) return null;
     const s = tall * b.s * 1.6; return { x: b.x + (x0 + x1) / 2 * b.s - s / 2, y: b.y + (y0 + y1) / 2 * b.s - s * .52, s };
   }
   async function measure(m) {
-    if (!S || !Pose.ready || S.lock) return; S.lock = true; const own = S, use = S.ring.filter(r => r.t > m.t0 - 1.3 && r.t < m.t0 + .3); S.ring = S.ring.filter(r => !use.includes(r)); const st = Math.max(1, Math.round(use.length / 26)), out = [];
-    try { for (let i = 0; i < use.length; i += st) { const r = use[i], p = await Pose.points(r.cv); out.push({ t: r.t, p: p.map(q => [r.x + q[0] * r.s, r.y + q[1] * r.s, q[2]]) }); } const f = angles(out, m.t0, m.hand !== 'l', use.at(-1)?.s || 1); if (f) send({ k: 'form', id: m.id, ...f }); } catch (e) { console.warn('form', e); }
+    if (!S || !Pose.ready || S.lock) return; S.lock = true; const own = S, use = S.ring.filter(r => r.t > m.t0 - 1.3 && r.t < m.t0 + 1); S.ring = S.ring.filter(r => !use.includes(r)); const st = Math.max(1, Math.round(use.length / 40)), out = [];
+    try { for (let i = 0; i < use.length; i += st) { const r = use[i], p = await Pose.points(r.cv); out.push({ t: r.t, p: p.map(q => [r.x + q[0] * r.s, r.y + q[1] * r.s, q[2]]) }); } const f = angles(out, m.t0, m.hand !== 'l', use.at(-1)?.s || 1); if (f) send({ k: 'form', id: m.id, ...f }); if (Live.state?.side) Form.side.shot(Live.state, m, out); } catch (e) { console.warn('form', e); }
     own.pool.push(...use); own.lock = false;
   }
   // 真的從側面看時，膝蓋和手肘的角度可以直接量；不是側面就退回從背後推估的算法
@@ -206,10 +211,11 @@ const Duo = (() => {
     out.knee = k == null ? null : 180 - k; out.elbow = e; out.side = 1; return out;
   }
 
-  const score = L => { if (L.src === 'camera' && !L.side) send({ k: 'sc', m: L.s.shots.reduce((x, s) => x + s.m, 0), n: L.s.shots.length }); };
+  // 第一台後來改判的球，也讓第二台知道
+  const score = L => { if (N?.on && !N.side) for (const a of mine) if (a.L === L && a.told !== a.s.m) { a.told = a.s.m; send({ k: 'res', id: a.t0, m: a.s.m }); } if (L.src === 'camera' && !L.side) send({ k: 'sc', m: L.s.shots.reduce((x, s) => x + s.m, 0), n: L.s.shots.length }); };
   // 每一格都會進來一次
   function tick(L, t) { if (L.side) follow(L, t); else if (N?.on) late(L); }
-  function end(L) { if (L.side) { drop(); S = null; } else { run(false); if (N && !N.on) drop(); wait = []; } }
+  function end(L) { if (L.side) { drop(); S = null; Form.side.end(); } else { run(false); if (N && !N.on) drop(); wait = []; } }
   const line = s => s.duo ? `<p class="mut sm" style="margin-top:10px">${_(`Two phones. The second one checked ${s.duo.n} shot${s.duo.n === 1 ? '' : 's'}, corrected ${s.duo.f} and added ${s.duo.a} the first one missed.`, `雙裝置拍攝：第二台確認了 ${s.duo.n} 球，修正 ${s.duo.f} 球，補上第一台漏掉的 ${s.duo.a} 球。`)}</p>` : '';
-  return { pair, invite, joining, join, card, can, changed, run, shot, sideShot, form, tick, score, end, line, pack, unpack, vote, arc3, packShot, angles, get on() { return !!N?.on; }, get net() { return N; }, get view() { return S; } };
+  return { aim, pair, invite, joining, join, card, can, changed, run, shot, sideShot, form, tick, score, end, line, pack, unpack, vote, arc3, packShot, angles, get on() { return !!N?.on; }, get net() { return N; }, get view() { return S; } };
 })();

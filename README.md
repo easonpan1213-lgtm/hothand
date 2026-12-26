@@ -10,6 +10,7 @@ Basketball shot tracker that runs in the browser. Point your phone at the hoop a
 - Every camera session keeps its video on the device, even when no hoop or shot was found. Open the workout to save, send or re-analyse it.
 - Save the full video, every shot, only makes or only misses, with or without the ball path line (`film.js`). Clips are cut on the device with WebCodecs (iOS 16.4 or later).
 - **Export report** on a workout turns it into one tall picture (`report.js`), ready to save to Photos or send. It is drawn on the device.
+- **Check my form** (`form.js`) looks only at the shooting motion, with no hoop in frame. Film from the side: it finds each shot from the body, measures knee bend, elbow, lean, release time and follow-through, and replays it in slow motion with a skeleton, alone or next to another shot. In two-phone mode the second phone saves the same thing, with makes and misses marked by the first.
 - **Finale.** When a workout ends, a 3D model takes one shot while the camera runs from head to toe, and the numbers from that workout appear on the body and the ball path (`finale.js`). The knee, elbow, jump, ball peak and entry angle follow what was measured. Anything that wasn't measured is left out. It can be saved as a vertical video.
 - Plain static files, no build step. Serve this folder from any HTTPS host.
 

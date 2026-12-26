@@ -28,7 +28,7 @@ const Store = (() => {
   const kept = s => s.shots.length || s.b?.length > 4 || s.rec;
   S.list = () => Object.values(S.all).filter(kept).sort((a, b) => b.start - a.start);
   // 備份：匯出成一個檔案，在另一台裝置或新網站匯入。匯入的檔案不可信，逐欄檢查後才收
-  S.dump = () => JSON.stringify({ app: 'hothand', v: 1, at: Date.now(), cfg: S.cfg, sessions: Object.values(S.all).filter(kept) });
+  S.dump = () => JSON.stringify({ app: 'hothand', v: 1, at: Date.now(), cfg: S.cfg, sessions: Object.values(S.all).filter(kept), forms: Form.list() });
   const num = v => typeof v === 'number' && isFinite(v), str = (v, n) => typeof v === 'string' ? v.slice(0, n) : '', okId = v => typeof v === 'string' && /^[\w-]{1,40}$/.test(v) && !(v in {}), list = v => Array.isArray(v) ? v : [];
   const clean = s => {
     if (!s || !okId(s.id) || !num(s.start)) return null;
@@ -51,7 +51,7 @@ const Store = (() => {
     }
     for (const c of list(d.cfg?.custom)) if (typeof c === 'string' && c.trim() && !S.cfg.custom.includes(c.slice(0, 24))) S.cfg.custom.push(c.slice(0, 24));
     if (first && d.cfg) { if (COURTS[d.cfg.court]) S.cfg.court = d.cfg.court; if (d.cfg.lang === 'zh' || d.cfg.lang === 'en') S.cfg.lang = d.cfg.lang; S.cfg.net = d.cfg.net !== false; }
-    if (!put('sessions', S.all)) throw new Error('full'); local(); S.saveCfg(); return n;
+    if (!put('sessions', S.all)) throw new Error('full'); n += Form.restore(d.forms); local(); S.saveCfg(); return n;
   };
   S.sync = async () => {
     try {
