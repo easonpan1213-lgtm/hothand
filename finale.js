@@ -121,35 +121,49 @@ const Finale = (() => {
     return { D, z: B.z + D, time, apex: { u: 1 - t / (2 * c) / D, y: RIM + t * t / (4 * c) }, at: u => new T.Vector3(B.x * (1 - u), y(D * (1 - u)), B.z + D * u), v, vy: v * t };
   }
 
-  // ───────── 場景 ─────────
-  function stage(d) {
-    const gl = document.createElement('canvas'), R = new T.WebGLRenderer({ canvas: gl, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true }); R.shadowMap.enabled = true; R.shadowMap.type = T.PCFShadowMap; R.shadowMap.autoUpdate = false; R.toneMapping = T.ACESFilmicToneMapping; R.toneMappingExposure = 1.05;
-    const sc = new T.Scene(), world = new T.Group(), cam = new T.PerspectiveCamera(30, W / H, .05, 90); sc.background = new T.Color('#050608'); sc.fog = new T.Fog('#050608', 14, 46); sc.add(world);
-    const M = (color, roughness, o) => new T.MeshStandardMaterial({ color, roughness, ...o }), cloth = { side: T.DoubleSide };
-    const mats = { skin: new T.MeshPhysicalMaterial({ color: '#2b2f36', roughness: .42, metalness: .25, clearcoat: .35, clearcoatRoughness: .35 }), jersey: M('#fff', .72, { ...cloth, map: tex(shirt(d, false)) }), back: M('#fff', .72, { ...cloth, map: tex(shirt(d, true)) }), shorts: M('#111317', .68, cloth), trim: M('#f3f3f3', .7, cloth), shoe: M('#fff', .5, { ...cloth, map: tex(shoe()) }), sole: M('#e8501a', .5, cloth) };
-    const man = makePlayer(mats), mo = motion(d); world.add(man.root);
-    const rel = man.pose(mo.at(mo.r), mo.lift(mo.r), mo.fwd(mo.r), mo.air(mo.r)).ball.clone(), fl = flight(d, rel);
-    const ball = new T.Mesh(new T.SphereGeometry(BALL, 40, 28), M('#fff', .62, { map: tex(ballSkin()) })); ball.castShadow = true; world.add(ball);
-
+  // ───────── 球衣、籃框、球場：3D 回放（replay.js）也用這一套 ─────────
+  const M = (color, roughness, o) => new T.MeshStandardMaterial({ color, roughness, ...o });
+  function kit(d) {
+    const cloth = { side: T.DoubleSide };
+    return { skin: new T.MeshPhysicalMaterial({ color: '#2b2f36', roughness: .42, metalness: .25, clearcoat: .35, clearcoatRoughness: .35 }), jersey: M('#fff', .72, { ...cloth, map: tex(shirt(d, false)) }), back: M('#fff', .72, { ...cloth, map: tex(shirt(d, true)) }), shorts: M('#111317', .68, cloth), trim: M('#f3f3f3', .7, cloth), shoe: M('#fff', .5, { ...cloth, map: tex(shoe()) }), sole: M('#e8501a', .5, cloth) };
+  }
+  function makeHoop(world, z) {
     // 籃框
-    const hoop = new T.Group(); hoop.position.z = fl.z; world.add(hoop); const add = (g, m, x, y, z) => { const q = new T.Mesh(g, m); q.position.set(x, y, z); hoop.add(q); return q; }, white = M('#f5f5f5', .5, { emissive: '#ffffff', emissiveIntensity: .12 }), steel = M('#24272c', .5, { metalness: .5 }), iron = M('#ff4d10', .4, { emissive: '#ff3a00', emissiveIntensity: .35 });
+    const hoop = new T.Group(); hoop.position.z = z; world.add(hoop); const add = (g, m, x, y, z) => { const q = new T.Mesh(g, m); q.position.set(x, y, z); hoop.add(q); return q; }, white = M('#f5f5f5', .5, { emissive: '#ffffff', emissiveIntensity: .12 }), steel = M('#24272c', .5, { metalness: .5 }), iron = M('#ff4d10', .4, { emissive: '#ff3a00', emissiveIntensity: .35 });
     add(new T.BoxGeometry(1.8, 1.05, .03), new T.MeshPhysicalMaterial({ color: '#9fb4c8', roughness: .08, transparent: true, opacity: .16, depthWrite: false }), 0, 3.43, .4);
     for (const [w, h, x, y] of [[1.84, .05, 0, 3.955], [1.84, .05, 0, 2.905], [.05, 1.1, -.9, 3.43], [.05, 1.1, .9, 3.43], [.59, .05, 0, 3.525], [.59, .05, 0, 3.095], [.05, .45, -.27, 3.31], [.05, .45, .27, 3.31]]) add(new T.BoxGeometry(w, h, .035), white, x, y, .4);
     const ring = add(new T.TorusGeometry(.232, .011, 10, 48), iron, 0, RIM, 0); ring.rotation.x = Math.PI / 2; add(new T.BoxGeometry(.12, .05, .17), iron, 0, RIM - .01, .31); add(new T.BoxGeometry(.22, .22, 1.5), steel, 0, 3.3, 1.2); add(new T.BoxGeometry(.28, 3.4, .28), steel, 0, 1.7, 1.95);
     const NS = 12, NR = 9, netG = new T.BufferGeometry(), np = new Float32Array(NS * 2 * NR * 6), ni = []; for (let s = 0; s < NS * 2; s++) for (let i = 0; i < NR - 1; i++) { const a = (s * NR + i) * 2; ni.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); } netG.setAttribute('position', new T.BufferAttribute(np, 3)); netG.setIndex(ni);
     const net = new T.Mesh(netG, new T.MeshBasicMaterial({ color: '#cfd3d8', side: T.DoubleSide })); net.frustumCulled = false; hoop.add(net);
     const netAt = (k, by) => { let o = 0; for (let s = 0; s < NS * 2; s++) for (let i = 0; i < NR; i++) { const v = i / (NR - 1), a = (Math.floor(s / 2) + (s % 2 ? 1 : -1) * i * .5) / NS * 6.2832, y = -.43 * v * (1 - .22 * k * v), bulge = Math.exp(-(((y + RIM - by) / .13) ** 2)) * .03, r = mix(.228, .125, v ** .8) + bulge + k * .07 * v * Math.sin(v * 5), w = .0035; for (const q of [-w, w]) { np[o++] = Math.cos(a + q / r) * r; np[o++] = RIM + y; np[o++] = Math.sin(a + q / r) * r; } } netG.attributes.position.needsUpdate = true; };
-
+    return { hoop, ring, net, netAt };
+  }
+  function makeGym(d, sc, world, z, cz = 0) { // z 籃框位置，cz 看台中心
     // 地板和倒影
     const refl = new T.WebGLRenderTarget(4, 4, { type: T.HalfFloatType }), uni = { rT: { value: refl.texture }, rS: { value: new T.Vector2(1, 1) }, rK: { value: .5 } };
     const fm = M('#fff', .5, { map: tex(floorPic(d, d.court)) }); fm.onBeforeCompile = s => { Object.assign(s.uniforms, uni); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D rT;uniform vec2 rS;uniform float rK;').replace('#include <opaque_fragment>', `vec2 ru=gl_FragCoord.xy/rS;vec3 rc=vec3(0.);for(int i=-2;i<=2;i++)for(int j=-2;j<=2;j++)rc+=min(texture2D(rT,ru+vec2(float(i)*.0022,float(j)*.0032)).rgb,vec3(4.));
       float fr=.16+.84*pow(1.-clamp(dot(normalize(vViewPosition),normal),0.,1.),4.);outgoingLight+=rc/25.*fr*rK;\n#include <opaque_fragment>`); };
-    const floor = new T.Mesh(new T.PlaneGeometry(FW, FH), fm); floor.rotation.set(-Math.PI / 2, 0, Math.PI); floor.position.set(0, 0, fl.z + 3 - FH / 2); floor.receiveShadow = true; sc.add(floor);
+    const floor = new T.Mesh(new T.PlaneGeometry(FW, FH), fm); floor.rotation.set(-Math.PI / 2, 0, Math.PI); floor.position.set(0, 0, z + 3 - FH / 2); floor.receiveShadow = true; sc.add(floor);
     const out = new T.Mesh(new T.PlaneGeometry(90, 90), M('#0b0a0a', .9)); out.rotation.x = -Math.PI / 2; out.position.y = -.01; sc.add(out);
 
     // 看台：黑暗中一圈手機燈和跑馬燈
-    const crowd = new T.Group(); world.add(crowd); { let s = 11; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647, n = 2600, p = [], c = []; for (let i = 0; i < n; i++) { const a = rnd() * 6.2832, l = rnd(), q = 15 + l * 12, w = rnd() ** 7 * 2 + .035, warm = rnd() > .75; p.push(Math.cos(a) * q, 2.3 + l * 4.2 + rnd() * .5, Math.sin(a) * q + 3); c.push(w, w * (warm ? .75 : .92), w * (warm ? .5 : 1)); } const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(p, 3)); g.setAttribute('color', new T.Float32BufferAttribute(c, 3)); crowd.add(new T.Points(g, new T.PointsMaterial({ size: .22, map: tex(glow()), vertexColors: true, transparent: true, blending: T.AdditiveBlending, depthWrite: false, fog: false }))); }
+    const crowd = new T.Group(); crowd.position.z = cz; world.add(crowd); { let s = 11; const rnd = () => (s = s * 16807 % 2147483647) / 2147483647, n = 2600, p = [], c = []; for (let i = 0; i < n; i++) { const a = rnd() * 6.2832, l = rnd(), q = 15 + l * 12, w = rnd() ** 7 * 2 + .035, warm = rnd() > .75; p.push(Math.cos(a) * q, 2.3 + l * 4.2 + rnd() * .5, Math.sin(a) * q + 3); c.push(w, w * (warm ? .75 : .92), w * (warm ? .5 : 1)); } const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(p, 3)); g.setAttribute('color', new T.Float32BufferAttribute(c, 3)); crowd.add(new T.Points(g, new T.PointsMaterial({ size: .22, map: tex(glow()), vertexColors: true, transparent: true, blending: T.AdditiveBlending, depthWrite: false, fog: false }))); }
     const rt = tex(ribbon(d), true, true); rt.repeat.set(-5, 1); const led = new T.Mesh(new T.CylinderGeometry(14.4, 14.4, .75, 96, 1, true), new T.MeshBasicMaterial({ map: rt, side: T.BackSide, fog: false, color: '#8a8a8a' })); led.position.set(0, 1.75, 3); crowd.add(led);
+    return { refl, uni, floor, out, crowd, rt };
+  }
+
+  // ───────── 場景 ─────────
+  function stage(d) {
+    const gl = document.createElement('canvas'), R = new T.WebGLRenderer({ canvas: gl, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: true }); R.shadowMap.enabled = true; R.shadowMap.type = T.PCFShadowMap; R.shadowMap.autoUpdate = false; R.toneMapping = T.ACESFilmicToneMapping; R.toneMappingExposure = 1.05;
+    const sc = new T.Scene(), world = new T.Group(), cam = new T.PerspectiveCamera(30, W / H, .05, 90); sc.background = new T.Color('#050608'); sc.fog = new T.Fog('#050608', 14, 46); sc.add(world);
+    const mats = kit(d);
+    const man = makePlayer(mats), mo = motion(d); world.add(man.root);
+    const rel = man.pose(mo.at(mo.r), mo.lift(mo.r), mo.fwd(mo.r), mo.air(mo.r)).ball.clone(), fl = flight(d, rel);
+    const ball = new T.Mesh(new T.SphereGeometry(BALL, 40, 28), M('#fff', .62, { map: tex(ballSkin()) })); ball.castShadow = true; world.add(ball);
+
+    const { netAt } = makeHoop(world, fl.z);
+
+    const { refl, uni, floor, out, crowd, rt } = makeGym(d, sc, world, fl.z);
 
     // 光柱
     const beamM = new T.ShaderMaterial({ transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide, uniforms: { k: { value: 1 } }, vertexShader: 'varying vec2 u;varying vec3 n,v;void main(){u=uv;vec4 p=modelViewMatrix*vec4(position,1.);v=-p.xyz;n=normalMatrix*normal;gl_Position=projectionMatrix*p;}', fragmentShader: 'uniform float k;varying vec2 u;varying vec3 n,v;void main(){float e=abs(dot(normalize(n),normalize(v)));gl_FragColor=vec4(vec3(.75,.85,1.)*pow(e,2.5)*pow(u.y,1.6)*.075*k,1.);}' });
@@ -296,16 +310,16 @@ const Finale = (() => {
 
   const FPS = 30;
   async function make(film, { on = () => {}, stop = () => false } = {}) {
-    const lib = await Film.load(), cv = document.createElement('canvas'), bitrate = 9e6; cv.width = W; cv.height = H; film.st.resize(W);
+    const lib = await Film.load(), cv = document.createElement('canvas'), bitrate = 9e6; cv.width = W; cv.height = H; film.st.resize(W, H);
     const codec = await lib.getFirstEncodableVideoCodec(['avc', 'vp9', 'vp8'], { width: W, height: H, bitrate }); if (!codec) throw new Error('encode'); const mp4 = codec === 'avc', target = new lib.BufferTarget(), out = new lib.Output({ format: mp4 ? new lib.Mp4OutputFormat({ fastStart: 'in-memory' }) : new lib.WebMOutputFormat(), target }), src = new lib.CanvasSource(cv, { codec, bitrate, keyFrameInterval: 2 }), c = cv.getContext('2d', { alpha: false });
     out.addVideoTrack(src, { frameRate: FPS }); let snd = null; try { const a = await lib.getFirstEncodableAudioCodec(mp4 ? ['aac'] : ['opus'], { numberOfChannels: 2, sampleRate: 44100, bitrate: 128000 }); if (a) { snd = new lib.AudioBufferSource({ codec: a, bitrate: 128000 }); out.addAudioTrack(snd); } } catch (e) { console.warn('audio', e); snd = null; }
     try {
       await out.start(); if (snd) { await snd.add(film.score ||= await score(film.pl)); snd.close(); } const n = Math.round(film.dur * FPS);
-      for (let i = 0; i < n; i++) { if (stop()) throw new Error('stop'); show(film, i / FPS, c); await src.add(i / FPS, 1 / FPS); on((i + 1) / n); if (i % 3 === 0) await new Promise(r => setTimeout(r)); }
+      for (let i = 0; i < n; i++) { if (stop()) throw new Error('stop'); (film.show || show)(film, i / FPS, c); await src.add(i / FPS, 1 / FPS); on((i + 1) / n); if (i % 3 === 0) await new Promise(r => setTimeout(r)); }
       src.close(); await out.finalize(); return new Blob([target.buffer], { type: mp4 ? 'video/mp4' : 'video/webm' });
     } catch (e) { if (/pending|started/.test(out.state)) await out.cancel().catch(() => {}); throw e; }
   }
 
   const ok = () => { try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; } };
-  return { ok, load, open, show, score, make, W, H };
+  return { ok, load, open, show, score, make, W, H, parts: { curve, makePlayer, motion, kit, makeHoop, makeGym, ballSkin, tex, M, clamp, mix, ease, pop, G, RIM, BALL, ORG, rad, SANS, BIG } };
 })();
