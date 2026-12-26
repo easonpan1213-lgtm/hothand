@@ -15,7 +15,7 @@ const Engine = (() => {
       const a = performance.now(), d = this.det, m = this.m, e = d.process(px, t), hit = !m.side && this.mv.see(px, t), o = { t, id: m.id, moved: d.moved };
       if (e?.type === 'shot') o.shot = this.pack(e); if (hit || o.shot) o.beats = this.mv.times;
       if (this.pose && m.men) o.men = this.people(px, t);
-      if (this.tune) o.spots = this.step(4); if (this.whys.length) o.why = this.reason(6);
+      if (this.tune) o.spots = this.step(m.all ? 1e9 : 4); if (this.whys.length) o.why = this.reason(6);
       const p = d.shot?.path || d.flight(d.lastT); if (p) o.path = p.map(q => ({ x: q.x, y: q.y }));
       return Object.assign(o, this.state(), { ms: performance.now() - a });
     }
@@ -42,6 +42,11 @@ const Engine = (() => {
     // 結束：最後一球還在空中就用已經看到的下結論
     end() { const { det: d, m } = this, e = m.side ? null : d.flush(), o = { t: d.lastT, id: m.id, shot: e && this.pack(e), ...this.state() }; o.beats = this.mv.times; if (m.tier === 'est' && !m.cam && d.seen.length > 2) { this.tune = d.tune(); o.spots = this.step(1e9); } o.why = this.reason(3000); return o; }
   }
+  // 把一格畫滿畫布。自己解碼的影格還沒轉正，r 是要順時針轉幾度
+  function paint(x, f, r) {
+    const { width: W, height: H } = x.canvas; if (!r) return x.drawImage(f, 0, 0, W, H);
+    x.save(); x.translate(W / 2, H / 2); x.rotate(r * Math.PI / 180); r % 180 ? x.drawImage(f, -H / 2, -W / 2, H, W) : x.drawImage(f, -W / 2, -H / 2, W, H); x.restore();
+  }
   const N = 192;
   // 雙線性縮放成 192×192，超出畫面的地方留黑
   function crop(px, w, h, x0, y0, s) {
@@ -65,7 +70,7 @@ const Engine = (() => {
     const core = new Core(), cv = document.createElement('canvas'); let x = null;
     return { bg: false, wait: 0,
       init(m) { cv.width = m.W; cv.height = m.H; x = cv.getContext('2d', { willReadFrequently: true }); core.init(m); }, set: m => core.set(m),
-      frame(el, t) { const a = performance.now(); x.drawImage(el, 0, 0, cv.width, cv.height); const o = core.frame(x.getImageData(0, 0, cv.width, cv.height).data, t); o.ms = performance.now() - a; got(o); return true; },
+      frame(el, t, r) { const a = performance.now(); paint(x, el, r); if (r != null) el.close(); const o = core.frame(x.getImageData(0, 0, cv.width, cv.height).data, t); o.ms = performance.now() - a; got(o); return true; },
       end: async () => core.det ? core.end() : null, stop() {} };
   }
   function remote(got, dead) {
@@ -76,16 +81,16 @@ const Engine = (() => {
     grab.onmessage = ({ data: d }) => { if (d.k === 'fail') return fail(d.e); held--; };
     scan.onmessage = ({ data: d }) => { if (over) return; if (d.k === 'end') { done?.(d.o); done = null; return; } first = 0; E.wait--; got(d.o); };
     grab.postMessage({ k: 'port', port: ch.port1 }, [ch.port1]); scan.postMessage({ k: 'port', port: ch.port2 }, [ch.port2]);
-    const send = (f, t) => { if (over) return f.close(); grab.postMessage({ k: 'frame', f, t }, [f]); };
+    const send = (f, t, r) => { if (over) return f.close(); grab.postMessage({ k: 'frame', f, t, r }, [f]); };
     return Object.assign(E, {
       init: m => grab.postMessage({ k: 'init', m }), set: m => grab.postMessage({ k: 'set', m }),
-      // 回傳 false 表示太忙，這一格沒有收
-      frame(el, t) {
+      // 回傳 false 表示太忙，這一格沒有收。有給 r 表示 el 是自己解碼的影格，收了就由這裡關掉
+      frame(el, t, r) {
         const n = performance.now(); if (n - last > 1000) first = 0; last = n; // 剛從別的 App 切回來，重新計時
-        if (first && n - first > 6000) { fail('no reply'); return false; } if (held >= HELD || E.wait >= 24) return false; let f = null;
-        if (!old && self.VideoFrame) try { f = new VideoFrame(el, { timestamp: Math.round(t * 1e6) }); } catch { old = true; }
+        if (first && n - first > 6000) { fail('no reply'); return false; } if (held >= HELD || E.wait >= 24) return false; let f = r == null ? null : el;
+        if (!f && !old && self.VideoFrame) try { f = new VideoFrame(el, { timestamp: Math.round(t * 1e6) }); } catch { old = true; }
         held++; E.wait++; first ||= n;
-        if (f) send(f, t); else createImageBitmap(el).then(b => send(b, t), () => { held--; E.wait--; });
+        if (f) send(f, t, r); else createImageBitmap(el).then(b => send(b, t), () => { held--; E.wait--; });
         return true;
       },
       // 前面排隊的影格都看完才會回覆
@@ -110,7 +115,7 @@ const Engine = (() => {
         if (d.k === 'port') { port = d.port; return; }
         if (d.k === 'init') { cv = new OffscreenCanvas(d.m.W, d.m.H); x = cv.getContext('2d', { willReadFrequently: true }); }
         if (d.k !== 'frame') return port.postMessage(d);
-        try { const a = performance.now(); x.drawImage(d.f, 0, 0, cv.width, cv.height); d.f.close(); const b = x.getImageData(0, 0, cv.width, cv.height).data.buffer; port.postMessage({ k: 'frame', b, t: d.t, ms: performance.now() - a }, [b]); self.postMessage({ k: 'ok' }); }
+        try { const a = performance.now(); paint(x, d.f, d.r); d.f.close(); const b = x.getImageData(0, 0, cv.width, cv.height).data.buffer; port.postMessage({ k: 'frame', b, t: d.t, ms: performance.now() - a }, [b]); self.postMessage({ k: 'ok' }); }
         catch (e) { self.postMessage({ k: 'fail', e: String(e) }); }
       };
     }

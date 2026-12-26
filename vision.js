@@ -371,7 +371,7 @@ const Vision = (() => {
     // 鏡頭轉動或拉近拉遠時，比對用的樣板會過期：直接再看一次籃框在哪，把位置和大小對回來
     anchor(px) {
       const { w, h, cx, cy, R, lock: S0 } = this, lost = S0.bad > 1; if (lost ? S0.bad % 2 : this.shot || this.frames % (this.sizes.length < 5 ? 6 : 20) !== 5) return;
-      const q = findHoop(px, w, h, [cx + S0.dx, cy + S0.dy]); if (!q?.hoop) return; let S = S0; const k = (q.rim[1][0] - q.rim[0][0]) / R; if (k < .7 || k > 1.4) return;
+      const q = findHoop(px, w, h, [cx + S0.dx, cy + S0.dy], R); if (!q?.hoop) return; let S = S0; const k = (q.rim[1][0] - q.rim[0][0]) / R; if (k < .7 || k > 1.4) return;
       const ox = Math.round((q.rim[0][0] + q.rim[1][0]) / 2 - cx - S.dx), oy = Math.round((q.rim[0][1] + q.rim[1][1]) / 2 - cy - S.dy), off = Math.hypot(ox, oy) / R;
       if (!lost && !this.H) { // 一開始那一格量到的寬度可能偏窄，看五次取中間值
         this.sizes.push(k); if (this.sizes.length > 5) this.sizes.shift(); const m = this.sizes.length > 4 ? this.sizes.slice().sort((a, b) => a - b)[2] : 1; if (m < .92 || m > 1.08) { this.R *= m; this.D *= m; this.g *= m; this.sizes = []; S.p = null; this.steady(px); S = this.lock; }
@@ -778,7 +778,7 @@ const Vision = (() => {
 
   // ---- 自動校正 ----
   // 找籃框：橘紅色、又細又寬的橫條，上面是籃板、下面是籃網。near: 使用者點的位置
-  function findHoop(px, w, h, near) {
+  function findHoop(px, w, h, near, wide) { // wide：已經知道籃框多寬，只看差不多寬的，才不會把籃板邊的一小段當成籃框
     const red = new Uint8Array(w * h), H1 = Math.min(h, Math.round(h * .72));
     for (let i = 0, j = 0, n = w * H1; i < n; i++, j += 4) { const r = px[j], g = px[j + 1], b = px[j + 2]; red[i] = r > 90 && r - g > 38 && r - b > 45 && r * 10 > g * 14 && b < g + 28 ? 1 : 0; } // 偏粉紅的是籃架，不是籃框
     const lo = Math.max(7, w * .011), hi = w * .1, cand = [];
@@ -787,7 +787,7 @@ const Vision = (() => {
       const a = x; let e = x, n = 0, gap = 0;
       while (x < w && gap < 3) { if (red[y * w + x]) { e = x; n++; gap = 0; } else gap++; x++; }
       const L = e - a + 1; if (L < lo || L > hi || n / L < .7) continue;
-      if (near && Math.hypot((a + e) / 2 - near[0], y - near[1]) > w * .05) continue;
+      if (near && (Math.hypot((a + e) / 2 - near[0], y - near[1]) > w * .05 || L < .5 * wide || L > 2 * wide)) continue;
       cand.push([a, e, y, L]);
     }
     // 相鄰的橫條併成一條
@@ -959,7 +959,7 @@ const Vision = (() => {
     const { c, N, I, hit, rate } = all[0], on = i => N[i] ? I[i] / N[i] : 0, sum = (v, a) => a.reduce((s, i) => s + v[i], 0), bow = [6, 7, 8, 9], arc = sum(N, bow);
     const Q = [[-2.4, 1], [2.4, 1], [0, 4.2], [0, 7], [4, 4], [-4, 4]], p0 = ground(c), at = Q.map(q => [...p0(...q)]); let rival = 0;
     for (const q of all) { if (q.rate <= rival) continue; const p = ground(q.c); if (Q.some((s, i) => { const v = p(...s), [x, y, m] = at[i]; return m && x > 0 && x < w && y < h && Math.hypot(v[0] - x, (v[1] - y) * 3) / m > .6; })) rival = q.rate; }
-    const good = hit > .62 && rate - rival > .08 && [0, 1].every(i => N[i] > 7 && on(i) > .55) && (N[2] > 9 && on(2) > .6 || sum(I, bow.filter(i => N[i] > 7 && on(i) >= .6)) > 19) && (arc < 14 || sum(I, bow) > .62 * arc);
+    const good = hit > .62 && rate - rival > .08 && Math.hypot(c[0], c[1]) < 30 && [0, 1].every(i => N[i] > 7 && on(i) > .55) && (N[2] > 9 && on(2) > .6 || sum(I, bow.filter(i => N[i] > 7 && on(i) >= .6)) > 19) && (arc < 14 || sum(I, bow) > .62 * arc);
     const r = good ? [-1, 1].map(s => view(c, w, h, s * RIM / 2 * Math.cos(c[4]), s * RIM / 2 * Math.sin(c[4]), 3.05).slice(0, 2)) : rim;
     return { good, hit, rate, rival, cam: c, rim: r, lane: paint(court).map(p => view(c, w, h, p[0], p[1], 0).slice(0, 2)) };
   }
