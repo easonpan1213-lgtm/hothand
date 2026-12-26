@@ -360,7 +360,7 @@ const Live = (() => {
 
   // ---- 運球 ----
   const at = t => +(L.src === 'file' || L.recT == null ? t : t - L.recT).toFixed(2), SPOT = /^(full|wing|spots)$/; // 這些鏡頭位置測得到站位，才分得出動作
-  function dribble(times) { const b = times.map(at); if (b.length === (L.s.b || []).length) return; L.s.b = b; $('#sD').textContent = Moves.drib(b.length); }
+  function dribble(times) { const b = times.map(at); if (b.join() === (L.s.b || []).join()) return; L.s.b = b; $('#sD').textContent = Moves.drib(b.length); }
   const worth = s => s.shots.length || s.b?.length > 4 || s.rec && s.secs > 4; // 只運球沒投籃也留著；有錄影的一律留著，可以之後再分析
 
   // ---- 記一球 ----
