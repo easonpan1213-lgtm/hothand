@@ -35,10 +35,10 @@ const Live = (() => {
     $('#calBack').onclick = () => { if (L.step === 'lane') { L.step = 'rim'; calUI(); } else if (L.began) startRun(); else find(); };
     $('#bDuo').onclick = () => { if (!Duo.on) Duo.pair(); }; Duo.changed();
     $('#bCal').onclick = () => find(_('Re-aligning…', '重新對準中…'));
-    $('#bPick').onclick = () => $('#pick').click(); $('#bX').onclick = close; if (src === 'manual') $('#bVoice').hidden = !CANVOICE;
+    $('#bPick').onclick = () => $('#pick').click(); $('#bX').onclick = close; if (src === 'manual') $('#bVoice').hidden = !CANVOICE || !!Coach.next;
     $('#bVoice').onclick = voice; $('#bSnd').onclick = e => { c.sound = !c.sound; Store.saveCfg(); e.target.textContent = snd(); };
     const st = $('#stage'); st.onpointerdown = down; st.onpointermove = move; st.onpointerup = st.onpointercancel = () => { if (L) { L.drag = -1; $('#loupe').hidden = true; } };
-    L.last = performance.now(); L.tick = setInterval(tick, 250);
+    if (src !== 'file' && !L.side) Coach.begin(L); L.last = performance.now(); L.tick = setInterval(tick, 250);
     awake();
   }
   const awake = () => navigator.wakeLock?.request('screen').then(w => { if (L) L.wake = w; else w.release(); }).catch(() => {});
@@ -50,7 +50,7 @@ const Live = (() => {
   function tick() {
     const n = performance.now(); const film = L.src === 'camera' && L.step === 'find' && L.rec?.state === 'recording'; if ((L.run || film) && L.src !== 'file') L.secs += (n - L.last) / 1000; L.last = n; $('#clock').textContent = clock(L.secs); $('#live').classList.toggle('rec', L.run || film);
     if (L.s.rec && n - (L.kept || 0) > 15000) { L.kept = n; keep(true); } // 網頁突然被關掉也留得住這次練習
-    if (L.src !== 'manual') draw();
+    if (L.src !== 'manual') draw(); Coach.tick(L);
   }
   function pause(on) {
     L.run = !on; if (L.src === 'camera' && !L.side) Duo.run(!on); $('#bPause').textContent = on ? _('Resume', '繼續') : _('Pause', '暫停');
@@ -77,11 +77,11 @@ const Live = (() => {
     if (L.saves) part(); begin(v);
   }
   // 錄到一半換了鏡頭：前面那段先存成一次練習，影片和時間才對得上，接著開始新的一次
-  function part() { const s = L.s; s.secs = Math.max(1, Math.round(L.secs)); s.drill = autoDrill(s); if (L.tier) s.tier = L.tier; if (worth(s)) { Store.save(s); toast(_('Saved the first part. This is a new workout.', '前面那段已經存好，這是新的一次練習。')); } Object.assign(L, { s: blank('camera'), secs: 0, saves: null, rec: null, recT: null, undo: [], trail: [], q: null, spots: null, fresh: true }); }
+  function part() { const s = L.s; s.secs = Math.max(1, Math.round(L.secs)); s.drill = autoDrill(s); if (L.tier) s.tier = L.tier; if (worth(s)) { Store.save(s); toast(_('Saved the first part. This is a new workout.', '前面那段已經存好，這是新的一次練習。')); } Object.assign(L, { s: blank('camera'), secs: 0, saves: null, rec: null, recT: null, undo: [], trail: [], q: null, spots: null, fresh: true }); Coach.moved(L); }
   function noCam(t) {
     if (L) { say(t); return; } const d = $('#dlg');
     d.innerHTML = `<h2>${_('The camera is off', '鏡頭沒有開啟')}</h2><p style="margin-top:10px">${h(t)}</p><div class="acts"><button class="pri" id="n1">${_('Try again', '再試一次')}</button><button id="n2">${_('Import a video', '匯入影片')}</button><button id="n3">${_('Count by hand', '手動計數')}</button><button id="n4">${_('Close', '關閉')}</button></div>`;
-    $('#n1').onclick = () => { d.close(); camera(); }; $('#n2').onclick = () => { d.close(); $('#pick').click(); }; $('#n3').onclick = () => { d.close(); manualMode(); }; $('#n4').onclick = () => d.close(); d.showModal();
+    $('#n1').onclick = () => { d.close(); camera(); }; $('#n2').onclick = () => { d.close(); $('#pick').click(); }; $('#n3').onclick = () => { d.close(); manualMode(); }; $('#n4').onclick = () => { Coach.next = null; d.close(); }; d.showModal();
   }
   // old：重新分析之前錄的那次練習
   async function file(f, old) {
@@ -98,7 +98,7 @@ const Live = (() => {
     const cv = L.gym.cv; $('#stage').prepend(cv); L.el = cv; L.rec = null;
     L.gym.step(1 / 60); begin(cv); 
   }
-  function manualMode() { open('manual'); $('#ov').remove(); $('#vid').remove(); L.run = true; court(); say(_('Tap where you shot from, then Make or Miss. The spot is optional.', '先點你站的位置，再按進或沒進。可以不點位置。')); }
+  function manualMode() { open('manual'); $('#ov').remove(); $('#vid').remove(); L.run = true; court(); if (!L.c) say(_('Tap where you shot from, then Make or Miss. The spot is optional.', '先點你站的位置，再按進或沒進。可以不點位置。')); }
   function court() { const st = $('#stage'); $('.court', st)?.remove(); st.insertAdjacentHTML('afterbegin', courtSVG(L.s.shots, { mode: 'dot', court: L.s.court, mark: L.spot })); }
 
   const size = () => L.el.videoWidth ? [L.el.videoWidth, L.el.videoHeight] : [L.el.width, L.el.height];
@@ -257,7 +257,7 @@ const Live = (() => {
     const R = Math.hypot(rim[1][0] - rim[0][0], rim[1][1] - rim[0][1]); L.det = { w: W, h: H, R, cx: (rim[0][0] + rim[1][0]) / 2, cy: (rim[0][1] + rim[1][1]) / 2, cam: null, lock: { dx: 0, dy: 0 }, base: [0, 0], path: null, busy: false };
     L.run_ = (L.run_ || 0) + 1; L.eng.init({ id: L.run_, fresh: L.run_ === 1 || !!L.fresh, W, H, tier: L.tier, rim, lane: L.lane && L.tier !== 'est' ? L.lane.map(px) : null, est: L.est, cam: L.cam || null, acam: L.acam || null, court: COURTS[L.s.court], web: L.web, side: L.side ? 1 : 0, net: L.side && L.net != null ? L.net : Store.cfg.net, place: SPOT.test(L.tier), men: !basic });
     L.fresh = false; L.eng.set({ pose: Pose.ready }); L.posed = Pose.ready; if (!L.s.shots.length) L.s.view = { cx: +((L.rim[0][0] + L.rim[1][0]) / 2).toFixed(4), cy: +((L.rim[0][1] + L.rim[1][1]) / 2).toFixed(4), r: +(R / W).toFixed(5), a: +L.asp.toFixed(4) };
-    L.step = 'run'; L.began = true; $('#calBox').hidden = $('#readyBox').hidden = true; $('#runBox').hidden = false; $('#bCal').hidden = false; $('#bX').hidden = true; $('#bVoice').hidden = !CANVOICE; scoreUI();
+    L.step = 'run'; L.began = true; $('#calBox').hidden = $('#readyBox').hidden = true; $('#runBox').hidden = false; $('#bCal').hidden = false; $('#bX').hidden = true; $('#bVoice').hidden = !CANVOICE || !!L.c; scoreUI();
     L.run = true; L.pc_ = null; L.sent = null; pause(false); L.ms_ = 0; L.n = 0;
     if (L.side) { $('#readyBox').hidden = $('#bX').hidden = false; return; }
     Duo.score(L);
@@ -385,7 +385,7 @@ const Live = (() => {
   function add(s) { L.s.shots.push(s); L.undo.push(() => L.s.shots.splice(L.s.shots.indexOf(s), 1)); beep(s.m); keep(); }
   function flip() { const s = L.s.shots.at(-1); if (!s) return; s.m ^= 1; s.c = 1; L.trailM = s.m; L.undo.push(() => { s.m ^= 1; }); beep(s.m); keep(); }
   function undo() { L.undo.pop()?.(); keep(); }
-  function keep(quiet) { L.s.secs = Math.round(L.secs); if (L.src !== 'demo' && worth(L.s)) Store.save(L.s); else if (L.src !== 'demo' && !L.s.rec && Store.all[L.s.id]) Store.remove(L.s.id); if (quiet !== true) scoreUI(); }
+  function keep(quiet) { Coach.sync(L); L.s.secs = Math.round(L.secs); if (L.src !== 'demo' && worth(L.s)) Store.save(L.s); else if (L.src !== 'demo' && !L.s.rec && Store.all[L.s.id]) Store.remove(L.s.id); if (quiet !== true) scoreUI(); }
   function scoreUI() {
     Duo.score(L);
     const a = L.s.shots, m = a.reduce((x, s) => x + s.m, 0); $('#sN').textContent = `${m}/${a.length}`; $('#sP').textContent = pct(m, a.length); $('#bUndo').disabled = !L.undo.length; $('#bPick').hidden = L.src !== 'file' || a.length > 0; lastUI(); if (L.src === 'manual') court();
@@ -472,9 +472,9 @@ if (l.eng && l.step === 'run') { say(_('Finishing up…', '正在看完最後幾
     close(); location.hash = l.src === 'demo' ? 'demo' : s.id; self.route?.();
   }
   function close() {
-    if (!L) return; if (L.src === 'camera') Duo.end(L); L.eng?.stop(); clearInterval(L.tick); clearTimeout(L.ft); clearTimeout(L.ht); L.ms?.getTracks().forEach(t => t.stop()); const r = L.sr; L.sr = null; r?.stop(); L.wake?.release?.(); L.audio?.close?.(); if (L.url) URL.revokeObjectURL(L.url);
+    if (!L) return; if (L.src === 'camera') Duo.end(L); L.eng?.stop(); clearInterval(L.tick); clearTimeout(L.ft); clearTimeout(L.ht); if (L.c) Coach.hush(); L.ms?.getTracks().forEach(t => t.stop()); const r = L.sr; L.sr = null; r?.stop(); L.wake?.release?.(); L.audio?.close?.(); if (L.url) URL.revokeObjectURL(L.url);
     L = null; $('#live').hidden = true; $('#live').innerHTML = ''; document.body.style.overflow = '';
   }
   return { camera: () => camera(), file, demo, manual: manualMode, get on() { return !!L; }, get state() { return L; }, demoSession: null, fresh: null,
-    find, ready, panel, keep, add, beep, say, stop: () => { if (L) { clearTimeout(L.ft); L.run = false; L.step = 'join'; } } };
+    find, ready, panel, keep, court, finish, add, beep, say, stop: () => { if (L) { clearTimeout(L.ft); L.run = false; L.step = 'join'; } } };
 })();
