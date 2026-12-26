@@ -55,7 +55,7 @@ function start() {
 }
 
 async function backup() {
-  const n = Store.list().length; if (!n) return toast(_('No workouts to export yet.', '還沒有練習可以匯出。'));
+  const n = Store.list().length + Form.list().length; if (!n) return toast(_('No workouts to export yet.', '還沒有練習可以匯出。'));
   const data = new Blob([Store.dump()], { type: 'application/json' }), filename = `hothand-${new Date().toLocaleDateString("sv")}.json`;
   if (self.claude?.use) {
     const d = await claude.use('downloads'); if (!d) return toast(_('Saving files isn’t available here. Open the page in a browser and try again.', '這裡不能儲存檔案，請用瀏覽器開啟後再試。'));
@@ -68,25 +68,28 @@ async function restore(f) {
   catch (e) { console.warn('import', e); toast(e.message === 'full' ? _('This browser is out of space.', '這個瀏覽器的空間不夠。') : _('This isn’t a hothand backup file.', '這不是 hothand 的備份檔。')); }
 }
 
+const U = { seg, onSeg, when, dur, sure, again, start: () => start(), sendFile: f => sendFile(f) };
 const views = {
   home() {
     const all = Store.list(), today = all.filter(s => dkey(s.start) === dkey(Date.now())), T = count(today), use = today.length ? today : all.filter(s => s.start > Date.now() - 30 * day), U = count(use);
     const by = {}; for (const s of all) if (s.start > Date.now() - 30 * day) by[s.drill] = (by[s.drill] || 0) + s.secs;
     const D = {}; for (const s of today) D[s.drill] = (D[s.drill] || 0) + s.shots.length;
     const bars = Object.entries(by).sort((a, b) => b[1] - a[1]), mx = Math.max(...bars.map(b => b[1]), 1);
-    V.innerHTML = `<div class="hero">${heroSVG()}<span class="logo">hothand</span>${langSeg()}<div class="x"><div class="in"><h1>${today.length ? _(`${T.m} makes today`, `今天投進 ${T.m} 球`) : _('Set up your phone and shoot', '架好手機，開始投就好')}</h1><p>${today.length ? _(`${pct(T.m, T.n)} on ${T.n} shots in ${dur(T.t)}.`, `出手 ${T.n} 球，命中率 ${pct(T.m, T.n)}，練了 ${dur(T.t)}。`) : _('hothand finds the hoop, follows the ball and counts your makes.', 'hothand 會自己找到籃框、追蹤球，並記下每一球有沒有進。')}</p><div class="acts"><button class="pri big" id="go">${_('Start practice', '開始練習')}</button></div></div></div></div>
+    V.innerHTML = `<div class="hero">${heroSVG()}<span class="logo">hothand</span>${langSeg()}<div class="x"><div class="in"><h1>${today.length ? _(`${T.m} makes today`, `今天投進 ${T.m} 球`) : _('Set up your phone and shoot', '架好手機，開始投就好')}</h1><p>${today.length ? _(`${pct(T.m, T.n)} on ${T.n} shots in ${dur(T.t)}.`, `出手 ${T.n} 球，命中率 ${pct(T.m, T.n)}，練了 ${dur(T.t)}。`) : _('hothand finds the hoop, follows the ball and counts your makes.', 'hothand 會自己找到籃框、追蹤球，並記下每一球有沒有進。')}</p><div class="acts"><button class="pri big" id="go">${_('Start practice', '開始練習')}</button><button class="big sub" id="gf">${_('Check my form', '檢查動作')}</button></div></div></div></div>
     ${U.n ? `<div class="band"><div class="in"><section><h2 style="margin-bottom:14px">${today.length ? _('Today', '今天') : _('Last 30 days', '最近 30 天')}</h2><div class="stats" style="margin-bottom:26px">${S3(U.m, U.n)}</div>${courts(use.flatMap(s => s.shots), use[0].court)}</section>
     <div class="two"><section class="sec"><h2>${_('Recent practice', '最近練習')}</h2>${all.slice(0, 5).map(sessRow).join('')}<div class="acts"><button id="gl">${_('All workouts', '全部紀錄')}</button></div></section>
     <div><section class="sec"><h2>${_('Time per drill, last 30 days', '各項目練習時間（30 天）')}</h2>${bars.map(([d, v]) => `<div class="bar"><div><b>${h(dname(d))}</b><span>${dur(v)}</span></div><u><i style="width:${v / mx * 100}%;background:${dcol(d)}"></i></u></div>`).join('')}</section>
     ${Object.keys(D).length > 1 ? `<section class="sec"><h2>${_('Today’s attempts by drill', '今天的出手分配')}</h2><div class="hd card" style="gap:22px"><div style="flex:0 0 190px">${donutSVG(Object.entries(D).map(([d, v]) => ({ name: dname(d), v, c: dcol(d) })))}</div><div style="flex:1 1 150px">${Object.entries(D).map(([d, v]) => `<p><i style="display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:8px;background:${dcol(d)}"></i>${h(dname(d))} · ${v} (${pct(v, T.n)})</p>`).join('')}</div></div></section>` : ''}</div></div></div></div>`
       : `<div class="band"><div class="in"><section class="card">${guideCard()}</section></div></div>`}`;
-    $('#go').onclick = start; onLang(); if ($('#gl')) $('#gl').onclick = () => location.hash = 'log';
+    $('#go').onclick = start; $('#gf').onclick = () => location.hash = 'form'; onLang(); if ($('#gl')) $('#gl').onclick = () => location.hash = 'log';
   },
+
+  form() { Form.views.page(V, U); },
 
   log() {
     const f = () => { const q = ui.logQ.trim().toLowerCase(), a = Store.list().filter(s => !q || [dname(s.drill), pname(s.player), s.place, s.note, ...(s.tags || [])].join(' ').toLowerCase().includes(q)); let m = ''; return a.slice(0, 200).map(s => { const k = new Date(s.start).toLocaleDateString(loc(), { year: 'numeric', month: 'long' }), t = k !== m ? `<h2 style="margin:26px 0 4px">${m = k}</h2>` : ''; return t + sessRow(s); }).join('') || `<p class="mut" style="padding:24px 0">${q ? _('Nothing matches that search.', '找不到符合的紀錄。') : _('No workouts yet. Your first one will show up here.', '還沒有紀錄。投完第一次後會出現在這裡。')}</p>`; };
-    V.innerHTML = `<div class="band"><div class="in"><h1>${_('Workouts', '紀錄')}</h1><label style="margin-top:18px">${_('Search drill, player, place or tag', '搜尋項目、球員、場地或標籤')}<input id="lq" type="search" value="${h(ui.logQ)}"></label><div id="ll">${f()}</div></div></div>`;
-    $('#lq').oninput = e => { ui.logQ = e.target.value; $('#ll').innerHTML = f(); };
+    V.innerHTML = `<div class="band"><div class="in"><div class="hd"><h1>${_('Workouts', '紀錄')}</h1><button id="lf">${_('Form checks', '動作檢查')}</button></div><label style="margin-top:18px">${_('Search drill, player, place or tag', '搜尋項目、球員、場地或標籤')}<input id="lq" type="search" value="${h(ui.logQ)}"></label><div id="ll">${f()}</div></div></div>`;
+    $('#lf').onclick = () => location.hash = 'form'; $('#lq').oninput = e => { ui.logQ = e.target.value; $('#ll').innerHTML = f(); };
   },
 
   progress() {
@@ -262,13 +265,13 @@ let shown = '';
 self.route = function route() {
   if (location.hash.startsWith('#j=')) Duo.invite(location.hash.slice(3));
   const k = location.hash.slice(1) || 'home', y = scrollY, v = views[k] && k !== 'sess' ? k : null; document.documentElement.lang = _('en', 'zh-Hant');
-  $('#nav').innerHTML = [['home', _('Home', '首頁')], ['log', _('Workouts', '紀錄')], 0, ['progress', _('Progress', '進步')], ['me', _('Me', '我的')]].map(q => q ? `<a href="#${q[0]}" ${(v || (Store.all[k] ? 'log' : '')) === q[0] ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24">${I[q[0]]}</svg><span>${q[1]}</span></a>` : `<button id="nb"><i></i><span>${_('Start', '開始')}</span></button>`).join(''); $('#nb').onclick = start;
-  if (k === 'demo' && Live.demoSession) views.sess(Live.demoSession, true); else if (Store.all[k]) views.sess(Store.all[k]); else views[v || 'home']();
+  $('#nav').innerHTML = [['home', _('Home', '首頁')], ['log', _('Workouts', '紀錄')], 0, ['progress', _('Progress', '進步')], ['me', _('Me', '我的')]].map(q => q ? `<a href="#${q[0]}" ${(v || (Store.all[k] || Form.get(k) ? 'log' : '')) === q[0] ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24">${I[q[0]]}</svg><span>${q[1]}</span></a>` : `<button id="nb"><i></i><span>${_('Start', '開始')}</span></button>`).join(''); $('#nb').onclick = start;
+  if (k === 'demo' && Live.demoSession) views.sess(Live.demoSession, true); else if (Store.all[k]) views.sess(Store.all[k]); else if (Form.get(k)) Form.views.one(V, U, Form.get(k)); else views[v || 'home']();
   scrollTo(0, shown === k ? y : 0); shown = k;
 };
 const route = self.route;
 addEventListener('hashchange', route);
-Store.on = () => { if (!Live.on && !document.querySelector('dialog[open]') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) route(); };
+Store.on = () => { if (!Live.on && !Form.on && !document.querySelector('dialog[open]') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) route(); };
 $('#bak').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) restore(f); };
 $('#pick').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) Live.file(f); };
 const tip = $('#tip'), showTip = e => { const t = e.target.closest?.('[data-tip]'); tip.hidden = !t; if (t) { tip.textContent = t.dataset.tip; const w = tip.offsetWidth / 2 + 6; tip.style.left = Math.max(w, Math.min(innerWidth - w, e.clientX)) + 'px'; tip.style.top = e.clientY + 'px'; } };
