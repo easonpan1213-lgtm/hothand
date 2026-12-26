@@ -8,6 +8,7 @@ Basketball shot tracker that runs in the browser. Point your phone at the hoop a
 - **Two phones (optional).** After the first phone finds the hoop, tap *Add a second phone*, scan its code with the second phone, then show the second phone's code to the first. They connect directly over the same Wi-Fi or hotspot. Only numbers are sent, never video, and no server is involved. The second phone double-checks makes and measures form from the side.
 - Frames are analysed in background workers (`engine.js`), so the picture plays like a normal recording. Browsers without worker canvas support run the same code in the page.
 - Every camera session keeps its video on the device, even when no hoop or shot was found. Open the workout to save, send or re-analyse it.
+- Save the full video, every shot, only makes or only misses, with or without the ball path line (`film.js`). Clips are cut on the device with WebCodecs (iOS 16.4 or later).
 - **Export report** on a workout turns it into one tall picture (`report.js`), ready to save to Photos or send. It is drawn on the device.
 - Plain static files, no build step. Serve this folder from any HTTPS host.
 
@@ -16,3 +17,5 @@ Basketball shot tracker that runs in the browser. Point your phone at the hoop a
 Uses [TensorFlow.js](https://github.com/tensorflow/tfjs) and the MoveNet Lightning model, both by Google under the Apache License 2.0.
 
 `qr.js` bundles [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT) and [jsQR](https://github.com/cozmo/jsQR) (Apache License 2.0).
+
+`mediabunny.js` bundles [Mediabunny](https://github.com/Vanilagy/mediabunny) 1.66.8, unmodified (Mozilla Public License 2.0).

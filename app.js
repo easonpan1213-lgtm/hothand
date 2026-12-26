@@ -179,9 +179,44 @@ async function videoBox(s) {
   const box = $('#vd'), blob = await Clips.get(s.id); if (!blob || !box?.isConnected) return; const mb = blob.size / 1e6, type = (blob.type || 'video/mp4').split(';')[0], p = n => String(n).padStart(2, '0'), d = new Date(s.start);
   const f = new File([blob], `hothand-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.${/webm/.test(type) ? 'webm' : /quicktime/.test(type) ? 'mov' : 'mp4'}`, { type });
   $('#vT').textContent = [dur(s.secs), `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`, s.q != null && _(`Live analysis missed ${(s.q * 100).toFixed(1)}% of frames`, `現場分析漏掉 ${(s.q * 100).toFixed(1)}% 的畫面`)].filter(Boolean).join(' · '); box.hidden = false;
-  const down = () => { const a = document.createElement('a'), u = URL.createObjectURL(f); a.href = u; a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
-  $('#vS').onclick = async () => { if (!navigator.canShare?.({ files: [f] })) return down(); try { await navigator.share({ files: [f] }); } catch (e) { if (e.name !== 'AbortError') down(); } };
+  $('#vS').onclick = () => saveVideo(s, f);
   $('#vA').onclick = () => Live.file(f, s);
+}
+
+// 分享選單要緊接著點擊才叫得出來，所以檔案一定要先準備好；不能分享的瀏覽器就直接下載
+async function sendFile(f) {
+  const down = () => { const a = document.createElement('a'), u = URL.createObjectURL(f); a.href = u; a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(u), 60000); };
+  if (!navigator.canShare?.({ files: [f] })) return down(); try { await navigator.share({ files: [f] }); } catch (e) { if (e.name !== 'AbortError') down(); }
+}
+// 儲存影片：先選要哪些球、要不要彈道線
+function saveVideo(s, f) {
+  const d = $('#dlg'), sh = s.shots, can = Film.ok(), lines = can && !!s.view && sh.some(q => q.l), len = w => Film.cuts(sh, w, s.secs || Infinity).reduce((x, q) => x + q[1] - q[0], 0);
+  const K = { full: [_('Full video', '整段影片'), null], all: [_('Every shot', '每一球'), () => true], in: [_('Makes only', '只有進的'), q => q.m], out: [_('Misses only', '只有沒進的'), q => !q.m] }, N = k => sh.filter(K[k][1]).length, off = k => k !== 'full' && (!can || !N(k));
+  const was = Store.cfg.save || {}; let k = K[was.k] && !off(was.k) ? was.k : 'full', line = lines && !!was.line, url = null, job = null;
+  const free = () => { if (url) URL.revokeObjectURL(url); url = null; }; d.onclose = () => { d.onclose = null; if (job) job.stop = true; job = null; free(); d.innerHTML = ''; };
+  const pick = () => {
+    const now = k === 'full' && !line; free();
+    d.innerHTML = `<h2>${_('Save video', '儲存影片')}</h2><div class="kinds" id="kk" role="group" aria-label="${_('Which shots', '要存哪些球')}">${Object.keys(K).map(i => `<button data-v="${i}" aria-pressed="${i === k}" ${off(i) ? 'disabled' : ''}><b>${K[i][0]}</b><small>${i === 'full' ? dur(s.secs) : N(i) ? `${shotsN(N(i))} · ${dur(len(K[i][1]))}` : shotsN(0)}</small></button>`).join('')}</div>
+    <h3 style="margin:20px 0 10px;font-size:16px">${_('Ball path line', '彈道線')}</h3>${lines ? seg('kl', [['0', _('Without line', '沒有彈道線')], ['1', _('With line', '有彈道線')]], line ? '1' : '0') : `<p class="mut sm">${can ? _('No ball paths were recorded in this workout.', '這次練習沒有記到彈道。') : _('This browser can only save the full video. Update iOS or your browser to cut clips and add the line.', '這個瀏覽器只能存整段影片。更新 iOS 或瀏覽器後，就能剪片和加彈道線。')}</p>`}
+    <div class="acts"><button class="pri" id="kg">${now ? _('Save or send', '儲存或傳送') : _('Make video', '製作影片')}</button><button id="kx">${_('Cancel', '取消')}</button></div>`;
+    onSeg('kk', v => { k = v; pick(); }); onSeg('kl', v => { line = v === '1'; pick(); }); $('#kx').onclick = () => d.close();
+    $('#kg').onclick = () => { Store.cfg.save = { k, line: line ? 1 : 0 }; Store.saveCfg(); now ? sendFile(f) : build(); };
+  };
+  const build = async () => {
+    const me = job = { stop: false }; let wake = null, pc = -1;
+    d.innerHTML = `<h2>${_('Making your video…', '影片製作中…')}</h2><div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="${_('Progress', '進度')}"><i></i></div><p class="mut" id="kp">0%</p><p class="mut sm" style="margin-top:8px">${_('Keep this page open until it’s done.', '完成前請不要離開這個畫面。')}</p><div class="acts"><button id="kx">${_('Cancel', '取消')}</button></div>`;
+    $('#kx').onclick = () => { me.stop = true; job = null; pick(); };
+    navigator.wakeLock?.request('screen').then(w => { if (job === me) wake = w; else w.release(); }).catch(() => {});
+    try {
+      const b = await Film.make(f, s, { want: K[k][1], line, stop: () => me.stop, on: p => { const n = Math.floor(p * 100); if (job !== me || n === pc) return; pc = n; $('.prog i', d).style.width = n + '%'; $('.prog', d).setAttribute('aria-valuenow', n); $('#kp').textContent = n + '%'; } });
+      if (job !== me) return; job = null; const o = new File([b], f.name.replace(/\.\w+$/, '') + { full: '', all: '-shots', in: '-makes', out: '-misses' }[k] + (line ? '-line' : '') + (/webm/.test(b.type) ? '.webm' : '.mp4'), { type: b.type }), mb = b.size / 1e6; url = URL.createObjectURL(o);
+      d.innerHTML = `<h2>${_('Your video is ready', '影片做好了')}</h2><video class="done" src="${url}" controls playsinline muted loop></video><p class="mut sm" style="margin-top:10px">${[K[k][0], line ? _('With line', '有彈道線') : _('Without line', '沒有彈道線'), `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`].join(' · ')}</p><div class="acts"><button class="pri" id="kg">${_('Save or send', '儲存或傳送')}</button><button id="kb">${_('Make another', '再做一支')}</button><button id="kx">${_('Close', '關閉')}</button></div>`;
+      $('#kg').onclick = () => sendFile(o); $('#kb').onclick = pick; $('#kx').onclick = () => d.close();
+    } catch (e) {
+      if (job !== me) return; job = null; console.warn('film', e); pick(); toast(_('The video couldn’t be made. Keep the page open and try again, or save the full video without the line.', '影片沒有做成。請停在這個畫面再試一次，或先存沒有彈道線的整段影片。'));
+    } finally { wake?.release?.(); }
+  };
+  pick(); d.showModal(); d.scrollTop = 0; if (can) Film.load().catch(() => {});
 }
 
 function editShot(s, i, done, demo) {
@@ -215,9 +250,7 @@ async function play(s, list) {
   const paint = () => {
     if (!live) return; requestAnimationFrame(paint); const q = s.shots[list[k]], w = cv.clientWidth, hh = cv.clientHeight; if (cv.width !== w) cv.width = w; if (cv.height !== hh) cv.height = hh;
     const c = cv.getContext('2d'); c.clearRect(0, 0, w, hh); const t = ((shownT ?? v.currentTime) - q.t) * 100;
-    if (q.l && s.view) { const a = s.view.a, W = w / hh > a ? hh * a : w, H = W / a, x0 = (w - W) / 2, y0 = (hh - H) / 2, r = s.view.r * W / 100; const p = [], at = i => [x0 + (s.view.cx + (q.o?.[0] || 0)) * W + q.l[i + 1] * r, y0 + (s.view.cy + (q.o?.[1] || 0)) * H + q.l[i + 2] * r];
-      for (let i = 0; i < q.l.length; i += 3) { if (q.l[i] <= t) { p.push(at(i)); continue; } if (i) { const a = at(i - 3), b = at(i), f = (t - q.l[i - 3]) / (q.l[i] - q.l[i - 3]); p.push([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]); } break; } // 線頭補到球現在的位置
-      drawTrail(c, p); }
+    if (q.l && s.view) { const a = s.view.a, W = w / hh > a ? hh * a : w, H = W / a; drawTrail(c, Film.trail(s.view, q, shownT ?? v.currentTime, (w - W) / 2, (hh - H) / 2, W, H)); }
     if (t > 260 && !v.seeking) k < list.length - 1 ? go(k + 1) : v.pause();
   };
   $('#v1').onclick = () => go(k - 1); $('#v2').onclick = () => go(k + 1); $('#v3').onclick = e => { slow = !slow; e.target.textContent = slow ? _('Normal speed', '正常速度') : _('Slow motion', '慢動作'); go(k); }; $('#v4').onclick = () => d.close();
