@@ -12,6 +12,7 @@ Basketball shot tracker that runs in the browser. Point your phone at the hoop a
 - **Export report** on a workout turns it into one tall picture (`report.js`), ready to save to Photos or send. It is drawn on the device.
 - **Check my form** (`form.js`) looks only at the shooting motion, with no hoop in frame. Film from the side: it finds each shot from the body, measures knee bend, elbow, lean, release time and follow-through, and replays it in slow motion with a skeleton, alone or next to another shot. In two-phone mode the second phone saves the same thing, with makes and misses marked by the first.
 - **Finale.** When a workout ends, a 3D model takes one shot while the camera runs from head to toe, and the numbers from that workout appear on the body and the ball path (`finale.js`). The knee, elbow, jump, ball peak and entry angle follow what was measured. Anything that wasn't measured is left out. It can be saved as a vertical video.
+- **3D replay** (`replay.js`). Every located shot of a workout is flown again on a 3D court: one shot in bullet time, then the whole workout, then every path lit up together. Drag to turn the camera, pause, look out from the hoop or down from above, or step through single shots. Spot, peak and entry angle are the measured ones; the release height comes from the model, and the bounce after a miss is simulated from the measured direction. Shots without a location aren't drawn. It can be saved as a vertical video.
 - Plain static files, no build step. Serve this folder from any HTTPS host.
 
 投籃紀錄網站：用手機對著籃框，自動判斷命中和沒進，產生軌跡、投籃點和熱區。不用帳號，數據和影片只存在你的瀏覽器裡。
@@ -22,4 +23,4 @@ Uses [TensorFlow.js](https://github.com/tensorflow/tfjs) and the MoveNet Lightni
 
 `mediabunny.js` bundles [Mediabunny](https://github.com/Vanilagy/mediabunny) 1.66.8, unmodified (Mozilla Public License 2.0).
 
-`three.min.js` bundles the parts of [three.js](https://github.com/mrdoob/three.js) r188 that the finale uses (MIT). `player.bin` is the 3D model, made from the [MakeHuman](http://www.makehumancommunity.org) base body and shoes, released as CC0. Its kit, head and colours were made for this site.
+`three.min.js` bundles the parts of [three.js](https://github.com/mrdoob/three.js) r188 that the finale and the 3D replay use (MIT). `player.bin` is the 3D model, made from the [MakeHuman](http://www.makehumancommunity.org) base body and shoes, released as CC0. Its kit, head and colours were made for this site.
