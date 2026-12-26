@@ -202,7 +202,8 @@ async function playFinale(d) {
   const mute = () => { try { src?.stop(); } catch {} src = null; };
   const sound = () => { mute(); if (quiet || !ac || !film?.score || ac.state !== 'running' || t >= film.dur || !raf) return; src = ac.createBufferSource(); src.buffer = film.score; src.connect(ac.destination); src.start(0, t); };
   const label = () => { const b = $('#fm'); b.hidden = false; b.textContent = quiet ? _('Sound off', '聲音關') : _('Sound on', '聲音開'); b.setAttribute('aria-pressed', !quiet); };
-  const close = () => { gone = true; if (job) job.stop = true; cancelAnimationFrame(raf); mute(); ac?.close().catch(() => {}); if (film && !busy) film.st.free(); film = null; document.removeEventListener('visibilitychange', vis); removeEventListener('keydown', esc); removeEventListener('hashchange', close); E.remove(); document.body.style.overflow = ''; $('#fi')?.focus(); };
+  const close = () => { gone = true; if (job) job.stop = true; cancelAnimationFrame(raf); mute(); ac?.close().catch(() => {}); if (film && !busy) film.st.free(); film = null; document.removeEventListener('visibilitychange', vis); removeEventListener('keydown', esc); removeEventListener('hashchange', left); E.remove(); document.body.style.overflow = ''; $('#fi')?.focus(); };
+  const here = location.hash, left = () => { if (location.hash !== here) close(); }; // 剛練完換頁的通知會晚一步到，不能把動畫關掉
   const esc = e => { if (e.key === 'Escape') close(); }, vis = () => { if (document.hidden) { cancelAnimationFrame(raf); raf = 0; mute(); } else if (film && !job && t < film.dur) run(); };
   const fit = q => { const k = Math.min(innerWidth / Finale.W, innerHeight / Finale.H); w = Math.round(Math.min(Finale.W, Finale.W * k * devicePixelRatio) * q / 4) * 4; cv.width = w; cv.height = Math.round(w * 16 / 9); film.st.resize(w); };
   const tick = now => { // 手機跟不上就把畫質降一級，不要卡
@@ -220,7 +221,7 @@ async function playFinale(d) {
     } catch (e) { if (e.message !== 'stop') { console.warn('finale', e); if (!gone) toast(_('The video couldn’t be made. Try again.', '影片沒有做成功，請再試一次。')); } }
     finally { busy = 0; job = null; wake?.release?.(); if (gone) f.st.free(); else { fit(1); Finale.show(film, film.dur, cv.getContext('2d', { alpha: false })); menu(); } }
   };
-  $('#fx').onclick = close; addEventListener('keydown', esc); addEventListener('hashchange', close); document.addEventListener('visibilitychange', vis);
+  $('#fx').onclick = close; addEventListener('keydown', esc); addEventListener('hashchange', left); document.addEventListener('visibilitychange', vis);
   try { ac = new (self.AudioContext || self.webkitAudioContext)(); ac.onstatechange = () => { if (!gone && raf) sound(); }; } catch {}
   E.addEventListener('pointerup', () => { if (ac?.state !== 'running') ac?.resume().catch(() => {}); }); $('#fm').onclick = () => { quiet = !quiet; label(); sound(); };
   try { const f = await Finale.open(d); if (gone) return f.st.free(); film = f; if (ac) film.score = await Finale.score(f.pl).catch(() => null); if (gone) return; fit(1); Finale.show(film, 0, cv.getContext('2d', { alpha: false })); $('#fw').remove(); if (film.score) label(); if (!document.hidden) run(); }
