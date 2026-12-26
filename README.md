@@ -8,6 +8,7 @@ Basketball shot tracker that runs in the browser. Point your phone at the hoop a
 - **Two phones (optional).** After the first phone finds the hoop, tap *Add a second phone*, scan its code with the second phone, then show the second phone's code to the first. They connect directly over the same Wi-Fi or hotspot. Only numbers are sent, never video, and no server is involved. The second phone double-checks makes and measures form from the side.
 - Frames are analysed in background workers (`engine.js`), so the picture plays like a normal recording. Browsers without worker canvas support run the same code in the page.
 - Every camera session keeps its video on the device, even when no hoop or shot was found. Open the workout to save, send or re-analyse it.
+- **Export report** on a workout turns it into one tall picture (`report.js`), ready to save to Photos or send. It is drawn on the device.
 - Plain static files, no build step. Serve this folder from any HTTPS host.
 
 投籃紀錄網站：用手機對著籃框，自動判斷命中和沒進，產生軌跡、投籃點和熱區。不用帳號，數據和影片只存在你的瀏覽器裡。
