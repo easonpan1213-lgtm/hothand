@@ -39,6 +39,7 @@ const Report = (() => {
     const head = t => { y += 56; para(t, PAD, IN, 38, { weight: 700 }); y += 14; };
     const cols = (a, z) => { const w = IN / a.length; a.forEach(([v, t], i) => { const x = PAD + w * (i + .5); text(v, x, y + z * .78, num(z), ink, 'center'); text(t, x, y + z * .78 + 50, sans(30), mut, 'center'); if (i) { const yy = y; ops.push(c => { c.fillStyle = line; c.fillRect(PAD + w * i, yy, 2, z * .78 + 56); }); } }); y += z * .78 + 62; };
     const svg = (html, x, w, z) => { const e = document.createElement('div'); e.innerHTML = html; host.append(e); if (z) e.querySelectorAll('text:not(.n)').forEach(t => t.style.fontSize = z + 'px'); const q = e.firstElementChild, V = q.viewBox.baseVal, yy = y; ops.push(c => paintSVG(c, q, x, yy, w)); q.querySelectorAll('text').forEach(t => { const s = getComputedStyle(t); words.push([`${s.fontWeight} ${s.fontSize} ${s.fontFamily}`, t.textContent]); }); y += V.height * w / V.width; };
+    const rows = (t, a) => { head(t); for (const r of a) { const y0 = y; y += 16; para(r.name, PAD, IN - 230, 34, { weight: 700 }); if (r.fact) para(r.fact, PAD, IN - 230, 28, { col: mut }); y = Math.max(y, y0 + 108); text(pct(r.m, r.n), W - PAD, y0 + 62, num(60), ink, 'right'); text(`${r.m}/${r.n}`, W - PAD, y0 + 100, sans(28), mut, 'right'); y += 16; const yy = y; ops.push(c => { c.fillStyle = line; c.fillRect(PAD, yy, IN, 2); }); } };
     // 卡片的底要先畫，高度等內容排完才知道
     const inCard = f => { const y0 = y, at = ops.length; y += 32; f(); y += 32; const h = y - y0; ops.splice(at, 0, c => { c.fillStyle = card; box(c, PAD, y0, IN, h, 32); c.fill(); }); };
     const key = a => { let x = PAD + 32; y += 20; for (const [t, col, kind] of a) { const yy = y, xx = x; ops.push(c => { c.fillStyle = c.strokeStyle = col; if (kind === 'x') { c.lineWidth = 4; c.lineCap = 'round'; c.beginPath(); c.moveTo(xx + 3, yy + 10); c.lineTo(xx + 21, yy + 28); c.moveTo(xx + 21, yy + 10); c.lineTo(xx + 3, yy + 28); c.stroke(); } else { box(c, xx, yy + 7, 24, 24, kind === 'o' ? 12 : 6); c.fill(); } }); text(t, x + 36, y + 30, sans(28), mut); x += 36 + wide(t, sans(28)) + 40; } y += 38; };
@@ -47,6 +48,7 @@ const Report = (() => {
     text('hothand', PAD, y + 50, 'italic 800 64px "Barlow",sans-serif'); text(d.date, W - PAD, y + 46, sans(30), mut, 'right'); y += 104;
     para(d.title, PAD, IN, 64, { weight: 700, lead: 1.25 }); y += 6; para(d.sub, PAD, IN, 32, { col: mut }); y += 40;
     if (d.stats) cols(d.stats, 150);
+    if (d.crew) rows(_('Everyone', '每個人的成績'), d.crew);
     if (d.maps) {
       y += 12;
       chart(_('Shot map', '投籃點'), d.maps[0], [[_('Make', '命中'), '#ff6b30', 'o'], [_('Miss', '沒進'), '#cdd5e0', 'x']]);
@@ -55,7 +57,7 @@ const Report = (() => {
     }
     if (d.why) { head(_('Why shots missed', '沒進的原因')); inCard(() => { const y0 = y, x = PAD + 32, w = 430; svg(d.why.svg, x, w, 24); const y1 = y; y = y0 + 16; para(d.why.line, x + w + 40, IN - 64 - w - 40, 34, { weight: 700 }); y += 12; for (const t of d.why.tips) para(t, x + w + 40, IN - 64 - w - 40, 30); y += 12; para(d.why.known, x + w + 40, IN - 64 - w - 40, 28, { col: mut }); y = Math.max(y, y1); }); }
     if (d.drib) { head(_('Dribbles', '運球')); cols(d.drib, 88); }
-    if (d.moves.length) { head(_('Moves', '動作')); for (const r of d.moves) { const y0 = y; y += 16; para(r.name, PAD, IN - 230, 34, { weight: 700 }); if (r.fact) para(r.fact, PAD, IN - 230, 28, { col: mut }); y = Math.max(y, y0 + 108); text(pct(r.m, r.n), W - PAD, y0 + 62, num(60), ink, 'right'); text(`${r.m}/${r.n}`, W - PAD, y0 + 100, sans(28), mut, 'right'); y += 16; const yy = y; ops.push(c => { c.fillStyle = line; c.fillRect(PAD, yy, IN, 2); }); } }
+    if (d.moves.length) rows(_('Moves', '動作'), d.moves);
     if (d.form.length) {
       head(_('Shooting form, average', '投籃姿勢（平均）')); const g = 20, w = (IN - 2 * g) / 3, H = 168;
       d.form.forEach(([t, v, u], i) => { const x = PAD + i % 3 * (w + g), yy = y + Math.floor(i / 3) * (H + g); ops.push(c => { c.fillStyle = card; box(c, x, yy, w, H, 26); c.fill(); }); text(t, x + 26, yy + 50, sans(28), mut); text(v, x + 26, yy + 132, num(76)); text(u, x + (u === '°' ? 28 : 34) + wide(v, num(76)), yy + 132, u === '°' ? num(76) : sans(30)); });

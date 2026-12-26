@@ -23,7 +23,8 @@ const Engine = (() => {
     pack(e) {
       const { det, m } = this, mv = m.side ? null : this.mv.shot(e, m.place); if (m.tier === 'est' && !m.cam && [4, 8, 14, 24, 40].includes(det.seen.length)) this.tune = det.tune();
       if (!e.made && det.cam && !m.side && m.tier !== 'est' && self.Miss) this.whys.push({ t0: e.t0, g: Miss.scan(e, { cam: det.cam, w: det.w, h: det.h, R: det.R, cx: det.cx, cy: det.cy }) });
-      return { ...e, path: e.path.map(({ x, y, t, d }) => ({ x, y, t, d })), mv: mv && { n: mv.n, w: mv.w } };
+      let look = null; if (!m.side) try { look = this.mv.look(e); } catch (x) { console.warn('look', x); } // 認不出人不能影響記錄
+      return { ...e, look, path: e.path.map(({ x, y, t, d }) => ({ x, y, t, d })), mv: mv && { n: mv.n, w: mv.w } };
     }
     // 推估站位的修正分段做，不擋住後面的影格
     step(ms) { const a = performance.now(); let r; do r = this.tune.next(); while (!r.done && performance.now() - a < ms); if (r.done) { this.tune = null; return r.value; } }

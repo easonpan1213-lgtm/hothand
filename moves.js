@@ -5,10 +5,12 @@ const Moves = (() => {
   const KIND = { 1: ['Spot-up shot', '定點投籃'], 2: ['Shot on the move', '行進間投籃'], 3: ['Pull-up jumper', '急停跳投'], 4: ['Layup', '上籃'], 5: ['Floater', '拋投'] };
   const med = a => { const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
 
+  const PIC = 128; // 認人用的小圖邊長
+
   class Tracker {
-    constructor(det) { this.hits = []; this.way = []; this.shots = 0; this.ends = []; this.bind(det); }
+    constructor(det) { this.hits = []; this.way = []; this.shots = 0; this.ends = []; this.album = []; this.snap = -9; this.bind(det); }
     // 重新對準後會換一個偵測器，已經數到的運球要留著
-    bind(det) { this.det = det; this.F = []; this.at = null; this.color = null; this.seen = []; this.odd = 0; det.onshift = (a, b) => { for (const f of this.F) { for (const q of f.c) q.x += a, q.bx += a, q.y += b, q.f += b; for (const q of f.men) q.x += a, q.x0 += a, q.x1 += a, q.y0 += b, q.y1 += b; } for (const q of this.hits) q.x += a; for (const f of this.way) for (const q of f.men) q.x += a, q.y += b; }; }
+    bind(det) { this.det = det; this.F = []; this.at = null; this.color = null; this.seen = []; this.odd = 0; det.onshift = (a, b) => { for (const f of this.F) { for (const q of f.c) q.x += a, q.bx += a, q.y += b, q.f += b; for (const q of f.men) q.x += a, q.x0 += a, q.x1 += a, q.y0 += b, q.y1 += b; } for (const q of this.hits) q.x += a; for (const f of this.way) for (const q of f.men) q.x += a, q.y += b; for (const f of this.album) for (const q of f.p) q.x += a, q.y += b; }; }
 
     // 每一格呼叫一次，在 det.process 之後。回傳這一格有沒有新的落地
     see(px, t) {
@@ -17,6 +19,7 @@ const Moves = (() => {
       const men = now.p.filter(p => p.y1 < det.h - 2).map(p => ({ x: p.fx, x0: p.x0, x1: p.x1, y0: p.y0, y1: p.y1, m: this.scale(p, t) })), c = [];
       this.way.push({ t, men: men.map(p => ({ x: p.x, y: p.y1, m: p.m, s: this.shirt(px, p), cut: p.y1 + (det.lock?.dy || 0) > det.h - 6 })) }); // s：衣服顏色，cut：腳在畫面外，站的位置不準
       while (this.way[0].t < t - 16) this.way.shift();
+      this.shoot(px, now, t);
       const fly = det.shot?.path.at(-1); if (fly?.t === t) this.learn(this.tint(px, fly));
       // 每顆候選球記下是誰腳邊的 (bx)、腳底多高 (f)、那裡每公尺幾像素 (m)、旁邊有沒有認出人 (p)
       const add = b => {
@@ -47,6 +50,35 @@ const Moves = (() => {
         for (let q = 0; q < 3; q++) c[q].push(px[(Y * w + X) * 4 + q]);
       }
       return c[0].length > 7 ? c.map(v => med(v) / 255) : null;
+    }
+    // 相簿：最近幾秒每個人在哪裡，每隔一下留一張小圖，出手後用來認出是誰投的。腳在畫面外的人也算
+    shoot(px, now, t) {
+      const { det, album } = this, f = { t, p: now.p.map(p => ({ x: p.fx, y: p.y1, h: p.y1 - p.y0, cut: p.y1 > det.h - 6 })) }; if (album.length && t <= album.at(-1).t) album.length = 0;
+      album.push(f); while (album[0].t < t - 7) album.shift(); if (t - this.snap < .28 && t > this.snap) return; this.snap = t;
+      now.p.map((p, i) => [p, i]).sort((a, b) => b[0].y1 - a[0].y1).slice(0, 6).forEach(([p, i]) => { f.p[i].pic = this.photo(px, p, now.p); });
+    }
+    // 一個人的正方形小圖。near：旁邊有人靠得很近，可能會看成別人
+    photo(px, p, men) {
+      const { w, h, lock } = this.det, tall = p.y1 - p.y0, s = tall * 1.35, x0 = p.fx + (lock?.dx || 0) - s / 2, y0 = p.y1 + (lock?.dy || 0) - s * .92, d = new Uint8ClampedArray(PIC * PIC * 4);
+      for (let j = 0, o = 0; j < PIC; j++) for (let i = 0, y = Math.round(y0 + (j + .5) * s / PIC); i < PIC; i++, o += 4) {
+        d[o + 3] = 255; const x = Math.round(x0 + (i + .5) * s / PIC); if (x < 0 || y < 0 || x >= w || y >= h) continue; const q = (y * w + x) * 4; d[o] = px[q]; d[o + 1] = px[q + 1]; d[o + 2] = px[q + 2];
+      }
+      return { d, near: men.some(q => q !== p && Math.min(q.x1, p.x1) - Math.max(q.x0, p.x0) > -.1 * tall && Math.abs(q.y1 - p.y1) < .7 * tall) || p.x1 - p.x0 > .75 * tall };
+    }
+    // 投這一球的人出手前後的幾張小圖，頁面再用骨架找出球衣和球褲的位置。不確定是誰投的就回傳 null，不猜
+    look(e) {
+      const { det, album } = this, F = album.filter(f => f.t > e.t0 - 2 && f.t < e.t0 + .4); let i = F.findLastIndex(f => f.t <= e.t0 + .04), at = null; if (i < 0) return null;
+      if (e.box) at = { x: e.box.fx, y: e.box.y1, h: e.box.y1 - e.box.y0 };
+      else if (e.pos && det.cam) { // 沒看到出手，位置是從球的軌跡推回去的：那裡剛好只站一個人才算
+        const [x, y, m] = Vision.view(det.cam, det.w, det.h, e.pos[0], e.pos[1], 0), c = F[i].p.filter(q => Math.abs(q.x - x) < .9 * m && (q.cut ? y > det.h - .5 * m : Math.abs(q.y - y) < .45 * m)); if (c.length !== 1 || F[i].p.some(q => q !== c[0] && Math.abs(q.x - x) < 1.6 * m && Math.abs(q.y - y) < m)) return null; at = c[0];
+      }
+      if (!at) return null; const all = [];
+      // 往前、往後一格一格跟同一個人；有別人靠到分不清楚就停
+      for (const dir of [-1, 1]) for (let j = dir < 0 ? i : i + 1, p = at, t = e.t0; F[j]; j += dir) {
+        const dt = Math.max(.03, Math.abs(F[j].t - t)); if (dt > .5) break; const c = F[j].p.map(q => [Math.hypot(q.x - p.x, (q.y - p.y) * .6) / p.h, q]).filter(([d, q]) => d < .2 + 2.2 * dt && q.h / p.h < 1.7 && p.h / q.h < 1.7).sort((a, b) => a[0] - b[0]);
+        if (!c.length) continue; if (c[1] && c[1][0] - c[0][0] < .12) break; p = c[0][1]; t = F[j].t; if (p.pic) all.push({ t: Math.abs(t - e.t0 + .5), ...p.pic });
+      }
+      return all.length ? all.sort((x, y) => x.near - y.near || x.t - y.t).slice(0, 4).map(o => o.d) : null;
     }
     learn(c) {
       if (!c) return; if (c[0] < .42 || c[1] > .31) { this.odd++; return; } this.seen.push(c); if (this.seen.length > 60) this.seen.shift(); // 太不像球的顏色多半是手或背景

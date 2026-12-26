@@ -29,7 +29,7 @@ const Live = (() => {
     el.innerHTML = `<div class="bar1"><span id="clock" class="num">0:00</span><select id="camSel" aria-label="${_('Choose camera', '選擇鏡頭')}" hidden></select><button id="bVoice" aria-pressed="false" hidden>${_('Voice', '語音')}</button><button id="bDuo" hidden></button><button id="bCal" hidden>${_('Re-align', '重新對準')}</button><button id="bSnd">${snd()}</button><button id="bPick" ${src === 'file' ? '' : 'hidden'}>${_('Change video', '換影片')}</button><button id="bX" ${src === 'manual' ? 'hidden' : ''} aria-label="${_('Close', '關閉')}">✕</button></div>
     <div id="stage"><video id="vid" playsinline muted hidden></video><canvas id="ov"></canvas><canvas id="loupe" width="150" height="150" hidden></canvas><p id="msg" hidden></p></div>
     <div id="side"><div id="readyBox" hidden></div><div id="calBox" hidden><p id="calTxt"></p><div class="ctl"><button id="calBack"></button><button id="calOk"></button></div></div>
-    <div id="runBox"><div id="score"><b class="num" id="sN">0/0</b><b class="num p" id="sP">–</b><span class="mut" id="sD"></span></div><div id="last"></div><div class="mm"><button id="bOut">${_('Miss', '沒進')}</button><button id="bIn">${_('Make', '進')}</button></div><div class="ctl"><button id="bUndo" disabled>${_('Undo', '復原')}</button><button id="bPause">${_('Pause', '暫停')}</button><button id="bEnd">${_('Finish', '結束')}</button></div></div></div>`;
+    <div id="runBox"><div id="score"><b class="num" id="sN">0/0</b><b class="num p" id="sP">–</b><span class="mut" id="sD"></span></div><div id="crew"></div><div id="last"></div><div class="mm"><button id="bOut">${_('Miss', '沒進')}</button><button id="bIn">${_('Make', '進')}</button></div><div class="ctl"><button id="bUndo" disabled>${_('Undo', '復原')}</button><button id="bPause">${_('Pause', '暫停')}</button><button id="bEnd">${_('Finish', '結束')}</button></div></div></div>`;
     $('#bIn').onclick = () => manual(1); $('#bOut').onclick = () => manual(0); $('#bUndo').onclick = undo;
     $('#bPause').onclick = () => pause(L.run); $('#bEnd').onclick = finish; $('#calOk').onclick = calNext;
     $('#calBack').onclick = () => { if (L.step === 'lane') { L.step = 'rim'; calUI(); } else if (L.began) startRun(); else find(); };
@@ -77,7 +77,7 @@ const Live = (() => {
     if (L.saves) part(); begin(v);
   }
   // 錄到一半換了鏡頭：前面那段先存成一次練習，影片和時間才對得上，接著開始新的一次
-  function part() { const s = L.s; s.secs = Math.max(1, Math.round(L.secs)); s.drill = autoDrill(s); if (L.tier) s.tier = L.tier; if (worth(s)) { Store.save(s); toast(_('Saved the first part. This is a new workout.', '前面那段已經存好，這是新的一次練習。')); } Object.assign(L, { s: blank('camera'), secs: 0, saves: null, rec: null, recT: null, undo: [], trail: [], q: null, spots: null, fresh: true }); Coach.moved(L); }
+  function part() { const s = L.s; s.secs = Math.max(1, Math.round(L.secs)); s.drill = autoDrill(s); if (L.tier) s.tier = L.tier; if (worth(s)) { Store.save(s); toast(_('Saved the first part. This is a new workout.', '前面那段已經存好，這是新的一次練習。')); } const crew = s.who && { who: Who.recent(L.s) }; if (crew) { Who.settle(s); Who.keepPics(s, L.pics || new Map()); Store.save(s); } Object.assign(L, { s: Object.assign(blank('camera'), crew), pics: null, secs: 0, saves: null, rec: null, recT: null, undo: [], trail: [], q: null, spots: null, fresh: true }); Coach.moved(L); }
   function noCam(t) {
     if (L) { say(t); return; } const d = $('#dlg');
     d.innerHTML = `<h2>${_('The camera is off', '鏡頭沒有開啟')}</h2><p style="margin-top:10px">${h(t)}</p><div class="acts"><button class="pri" id="n1">${_('Try again', '再試一次')}</button><button id="n2">${_('Import a video', '匯入影片')}</button><button id="n3">${_('Count by hand', '手動計數')}</button><button id="n4">${_('Close', '關閉')}</button></div>`;
@@ -86,7 +86,7 @@ const Live = (() => {
   // old：重新分析之前錄的那次練習
   async function file(f, old) {
     if (L) close(); $('#dlg').open && $('#dlg').close(); // 換影片：先關掉原本那支
-    open('file', { file: f, old }); if (old) Object.assign(L.s, { start: old.start, player: old.player, place: old.place, tags: old.tags, note: old.note, court: old.court }); const v = $('#vid'); v.src = L.url = URL.createObjectURL(f); v.hidden = false; say(_('Loading video…', '讀取影片中…')); const l = L;
+    open('file', { file: f, old }); if (old) Object.assign(L.s, { start: old.start, player: old.player, place: old.place, tags: old.tags, note: old.note, court: old.court }, old.who && { who: old.who.filter(w => w?.c?.length).map(w => ({ p: w.p, c: w.c.slice() })) }); const v = $('#vid'); v.src = L.url = URL.createObjectURL(f); v.hidden = false; say(_('Loading video…', '讀取影片中…')); const l = L;
     const ok = await new Promise(r => { v.onloadeddata = () => r(true); v.onerror = () => r(false); v.load(); });
     if (L !== l) return; if (!ok) { close(); return toast(_('This video format can’t be played. Use MP4 or MOV.', '這個影片格式無法播放，請改用 MP4 或 MOV。')); }
     v.currentTime = .01; v.onended = finish; say(''); begin(v);
@@ -178,6 +178,7 @@ const Live = (() => {
   }
   // 找不到籃框也照樣錄影，一邊繼續找；找到就開始記錄，找不到也能之後再分析
   function film() { L.began = true; $('#bX').hidden = true; L.run = false; record(); thumb(); scoreUI(); find(_('Recording. Still looking for the hoop…', '錄影中，同時繼續找籃框…')); }
+  const crewOK = () => !L.c && !L.side && L.src !== 'demo'; // 遊戲和課表是一個人照順序練的
   // 開始前：告訴使用者這個位置測得到哪些數據
   function ready() {
     if (L.side) return L.sure ? startRun() : lost();
@@ -186,7 +187,8 @@ const Live = (() => {
     const head = { full: ['Great spot. It tracks everything.', '位置很好，全部都測得到'], wing: ['Good spot. Everything but form.', '位置不錯，除了姿勢都測得到'], spots: ['Tracks makes, shot spots, moves and dribbles', '測得到命中、站位、動作和運球'], est: ['Makes are tracked. Shot spots are estimated.', '命中會實測，投籃點用推估'], basic: ['This spot tracks makes, misses and dribbles', '這個位置測得到命中、沒進和運球'] }[t];
     const warn = R < 14 ? _('The hoop is very small in frame, so some shots may be missed. Move closer or use the 1x lens.', '籃框在畫面裡太小，有些球可能追不到。請靠近一點，或用 1 倍鏡頭。') : top < 5 ? _('There’s little room above the hoop, so high shots may be missed. Tilt up or move back.', '籃框上方空間太少，高弧度的球可能會漏掉。請往上仰或往後退。') : '';
     b.innerHTML = `<h2>${Duo.on ? _('Two phones are ready', '兩台都準備好了') : _(...head)}</h2><ul class="can">${Object.entries(CAN).map(([k, n]) => `<li class="${has(k) ? 'y' : 'n'}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="${has(k) ? 'M4 10.5l4 4 8-9' : 'M5 5l10 10M15 5L5 15'}"/></svg>${_(...n)}${t === 'est' && k === 'spots' ? _(' (estimated)', '（推估）') : ''}<span class="vh">${has(k) ? _(': yes', '：可以') : _(': no', '：不行')}</span></li>`).join('')}</ul>${warn ? `<p class="warn">${warn}</p>` : ''}${t === 'basic' ? `<div class="est"><p>${_('Want shot spots and heat zones? If you can see the whole paint, tap Adjust and drag the dots to its corners. Otherwise they can be estimated.', '想要投籃點和熱區嗎？看得到整個禁區的話，按「手動調整」把點拖到四個角最準。看不到的話，可以用推估的。')}</p><button id="rEst">${_('Estimate my spots', '推估投籃點')}</button></div>` : t === 'est' ? `<div class="est"><p>${_('Expect spots to be off by about half a metre to a metre. They get better after your first few shots.', '投籃點大約會差半公尺到一公尺，投幾球之後會更準。')}</p><div class="ctl"><button id="rEst">${_('Move camera spot', '改鏡頭位置')}</button><button id="rNo">${_('Don’t estimate', '不要推估')}</button></div></div>` : ''}${t === 'full' ? '' : `<p class="mut sm">${_('To track everything, set the camera at half court facing the hoop, with the whole paint and its lines in frame.', '想測到全部，請把鏡頭放在中線正對籃框，並拍到整個禁區和地上的線。')}</p>`}${L.src === 'camera' && Duo.on ? Duo.card() : ''}${L.src === 'demo' ? `<p class="mut sm">${_('This is a simulated gym. Tap Finish after a few shots.', '這是模擬畫面。看幾球後按「結束」。')}</p>` : ''}
-    <button class="pri" id="rGo">${_('Start', '開始')}</button><div class="ctl"><button id="rRe">${_('Check again', '重新檢查')}</button><button id="rFix">${_('Adjust', '手動調整')}</button></div>${L.src === 'camera' && !Duo.on ? Duo.card() : ''}`;
+    <button class="pri" id="rGo">${_('Start', '開始')}</button><div class="ctl"><button id="rRe">${_('Check again', '重新檢查')}</button><button id="rFix">${_('Adjust', '手動調整')}</button>${crewOK() ? `<button id="rWho" aria-pressed="${!!L.s.who}">${L.s.who ? _('Group: on', '多人：開') : _('Group', '多人一起投')}</button>` : ''}</div>${L.src === 'camera' && !Duo.on ? Duo.card() : ''}`;
+    if ($('#rWho')) $('#rWho').onclick = () => Who.setup(L.s, () => L?.step === 'ready' && ready());
     $('#rGo').onclick = startRun; if ($('#rDuo')) $('#rDuo').onclick = Duo.pair; if ($('#rEst')) $('#rEst').onclick = askSpot; if ($('#rNo')) $('#rNo').onclick = () => { L.est = L.cam = null; L.tier = 'basic'; ready(); };
     $('#rRe').onclick = () => find(); $('#rFix').onclick = () => { L.step = 'rim'; calUI(); }; draw();
   }
@@ -344,7 +346,7 @@ const Live = (() => {
     const st = Math.max(1, Math.round(use.length / 22)), out = [], S = use.at(-1)?.s;
     try {
       for (let i = 0; i < use.length; i += st) { const p = await Pose.points(use[i].cv); out.push({ t: use[i].t, p: p.map(q => [use[i].x + q[0] * use[i].s, use[i].y + q[1] * use[i].s, q[2]]) }); }
-      const who = Store.cfg.players.find(p => p.id === live.s.player), m = Duo.form(shot, Pose.measure(out, e.t0, who?.hand !== 'l', S));
+      const who = Store.cfg.players.find(p => p.id === (live.s.who ? live.s.who[shot.u]?.p : live.s.player)), m = Duo.form(shot, Pose.measure(out, e.t0, who?.hand !== 'l', S));
       const ppm = det.cam && e.pos && !e.guess && Vision.view(det.cam, det.w, det.h, e.pos[0], e.pos[1], 0)[2]; if (ppm && m.jumpPx != null && m.jumpPx / ppm < .8) shot.j = Math.round(m.jumpPx / ppm * 100);
       if (rim) { const f = Moves.hand(out, e.t0, ball, S); if (f != null) shot.f = f; } // 上籃和拋投看左右手，不看跳投姿勢
       else if (m.release) shot.r = +m.release.toFixed(2); if (!rim && m.knee) shot.k = Math.round(m.knee); if (!rim && m.elbow) shot.e = Math.round(m.elbow);
@@ -364,6 +366,19 @@ const Live = (() => {
   function dribble(times) { const b = times.map(at); if (b.join() === (L.s.b || []).join()) return; L.s.b = b; $('#sD').textContent = Moves.drib(b.length); }
   const worth = s => s.shots.length || s.b?.length > 4 || s.rec && s.secs > 4; // 只運球沒投籃也留著；有錄影的一律留著，可以之後再分析
 
+  // ---- 這一球是誰投的：骨架算好才知道，晚一點補上 ----
+  function who(e, shot) {
+    if (!e.look || !Pose.ready || L.src === 'demo' || L.s.play) return; const live = L, s = L.s;
+    const job = Who.read(e.look).then(r => { if (!r) return; shot.s = r.s; (live.pics ||= new Map()).set(shot, Who.photo(r)); if (s.who && s.shots.includes(shot) && !shot.uh) { Who.add(s, shot); Who.keepPics(s, live.pics); if (L === live && L.s === s && !L.ending) scoreUI(); } }).catch(x => console.warn('who', x)).finally(() => live.looks.delete(job));
+    (live.looks ||= new Set()).add(job);
+  }
+  // 每個人現在幾投幾中。點一下可以選名字
+  function crewUI() {
+    const e = $('#crew'), s = L.s; if (!e) return; const on = (s.who || []).map((w, j) => w && Who.mine(s, j).length ? j : -1).filter(j => j >= 0), now = s.shots.at(-1)?.u;
+    e.innerHTML = on.map(j => { const a = Who.mine(s, j); return `<button data-j="${j}" class="${j === now ? 'on' : ''}">${Who.face(s, j)}<span>${h(Who.name(s, j))}<b class="num">${a.reduce((x, q) => x + q.m, 0)}/${a.length}</b></span></button>`; }).join('');
+    e.onclick = ev => { const b = ev.target.closest('[data-j]'); if (b) Who.ask(s, +b.dataset.j, () => { if (L?.s === s) keep(); }); }; Who.faces(s, e);
+  }
+
   // ---- 記一球 ----
   function auto(e, t) {
     if (L.side) { L.trail = e.path; L.trailM = e.made ? 1 : 0; L.trailT = performance.now(); return Duo.sideShot(L, e); }
@@ -374,7 +389,7 @@ const Live = (() => {
     const v = L.s.view, o = L.det.lock || { dx: 0, dy: 0 }, d = [(cx + o.dx) / L.det.w - v.cx, (cy + o.dy) / L.det.h - v.cy]; if (Math.hypot(...d) > .002) s.o = d.map(n => +n.toFixed(4));
     if (e.pos) { s.x = +e.pos[0].toFixed(2); s.y = +e.pos[1].toFixed(2); if (e.guess) s.g = 1; }
     if (e.arc && /full|wing/.test(L.tier)) { s.a = Math.round(e.arc); s.p = +e.peak.toFixed(2); } if (e.jump != null) s.j = Math.round(e.jump * 100); if (e.drift != null) s.d = Math.round(e.drift * 100); if (mv.w) s.w = mv.w; else if (e.move != null) s.v = e.move ? 1 : 0; if (mv.n != null) s.n = mv.n;
-    L.trail = e.path; L.trailB = e.base; L.trailM = s.m; L.trailT = performance.now(); add(s); pose(e, s); Duo.shot(L, e, s);
+    L.trail = e.path; L.trailB = e.base; L.trailM = s.m; L.trailT = performance.now(); add(s); who(e, s); pose(e, s); Duo.shot(L, e, s);
     if (!s.m) (L.misses ||= new Map()).set(e.t0, s);
     if (L.tier === 'est' && !L.cam) { (L.spots ||= new Map()).set(e.t0, s); }
   }
@@ -388,7 +403,7 @@ const Live = (() => {
   function keep(quiet) { Coach.sync(L); L.s.secs = Math.round(L.secs); if (L.src !== 'demo' && worth(L.s)) Store.save(L.s); else if (L.src !== 'demo' && !L.s.rec && Store.all[L.s.id]) Store.remove(L.s.id); if (quiet !== true) scoreUI(); }
   function scoreUI() {
     Duo.score(L);
-    const a = L.s.shots, m = a.reduce((x, s) => x + s.m, 0); $('#sN').textContent = `${m}/${a.length}`; $('#sP').textContent = pct(m, a.length); $('#bUndo').disabled = !L.undo.length; $('#bPick').hidden = L.src !== 'file' || a.length > 0; lastUI(); if (L.src === 'manual') court();
+    const a = L.s.shots, m = a.reduce((x, s) => x + s.m, 0); $('#sN').textContent = `${m}/${a.length}`; $('#sP').textContent = pct(m, a.length); $('#bUndo').disabled = !L.undo.length; crewUI(); $('#bPick').hidden = L.src !== 'file' || a.length > 0; lastUI(); if (L.src === 'manual') court();
   }
   function lastUI() {
     const s = L.s.shots.at(-1), e = $('#last'); if (!s) { e.innerHTML = `<span class="mut">${_('Waiting for your first shot', '等你的第一球')}</span>`; return; }
@@ -461,20 +476,22 @@ const Live = (() => {
   async function finish() {
     if (!L || L.ending) return; L.ending = true; L.run = false; const l = L, s = l.s; s.secs = Math.max(1, Math.round(l.secs));
 if (l.eng && l.step === 'run') { say(_('Finishing up…', '正在看完最後幾格…')); const o = await l.eng.end(); if (L !== l) return; if (o) { if (o.id === l.run_) upd(o); if (o.beats) dribble(o.beats); if (o.shot) auto(o.shot, o.t); if (o.spots) spots(o.spots); if (o.why) why(o.why); } } // 等排隊的影格看完；最後一球剛投完影片就結束也會判斷
+    if (l.looks?.size) await Promise.race([Promise.allSettled([...l.looks]), new Promise(r => setTimeout(r, 15000))]);
     if (!worth(s)) { await stopRec(); Clips.remove(s.id); close(); return toast(l.old ? _('Still no shots found. Your video is still saved.', '還是沒有找到投籃。影片還在，沒有被刪掉。') : _('No shots were recorded, so nothing was saved.', '這次沒有記到投籃，所以沒有儲存。')); }
     say(_('Saving…', '儲存中…')); await stopRec(); await Promise.all(l.saves || []);
     if (l.src === 'file') await Clips.add(s.id, 0, l.file).catch(() => toast(_('The video is too big for this device to keep. Your stats are saved.', '影片太大，這台裝置存不下。數據已經存好了。')));
+    if (s.who) { Who.settle(s); if (!s.who.length) delete s.who; else Who.keepPics(s, l.pics || new Map()); } else if (l.pics) { const t = Who.guess(s); if (t) Live.maybe = { id: s.id, pics: l.pics }; }
     s.shots.forEach(q => delete q.sp); s.drill = autoDrill(s); if (l.tier) s.tier = l.tier; if (l.q?.n > 60) s.q = +(l.q.miss / (l.q.n + l.q.miss)).toFixed(3); // 現場漏掉的影格比例
     if (l.src === 'demo') Live.demoSession = s; else Store.save(s);
     if (l.old && !l.old.shots.length) Store.remove(l.old.id); // 原本那次是空的，用新的結果取代
     if (Clips.lost(s.id)) toast(_('This phone is out of space. Save the video now, before you close this page.', '手機空間不夠，影片還沒存好。請先按「儲存或傳送影片」，再關掉這一頁。'));
-    if (s.shots.length && !l.old && !Clips.lost(s.id)) Live.fresh = s.id; // 剛練完就播結束動畫
+    if (s.shots.length && !l.old && !s.who && !Clips.lost(s.id)) Live.fresh = s.id; // 剛練完就播結束動畫
     close(); location.hash = l.src === 'demo' ? 'demo' : s.id; self.route?.();
   }
   function close() {
     if (!L) return; if (L.src === 'camera') Duo.end(L); L.eng?.stop(); clearInterval(L.tick); clearTimeout(L.ft); clearTimeout(L.ht); if (L.c) Coach.hush(); L.ms?.getTracks().forEach(t => t.stop()); const r = L.sr; L.sr = null; r?.stop(); L.wake?.release?.(); L.audio?.close?.(); if (L.url) URL.revokeObjectURL(L.url);
     L = null; $('#live').hidden = true; $('#live').innerHTML = ''; document.body.style.overflow = '';
   }
-  return { camera: () => camera(), file, demo, manual: manualMode, get on() { return !!L; }, get state() { return L; }, demoSession: null, fresh: null,
+  return { camera: () => camera(), file, demo, manual: manualMode, get on() { return !!L; }, get state() { return L; }, demoSession: null, fresh: null, maybe: null,
     find, ready, panel, keep, court, finish, add, beep, say, stop: () => { if (L) { clearTimeout(L.ft); L.run = false; L.step = 'join'; } } };
 })();
