@@ -139,11 +139,19 @@ const Coach = (() => {
     else { const q = prog(C), t = turn(st, q); talk(`${pre}${i && !pre ? _('Next: ', '下一個，') : ''}${q.a ? `${title(st)}${_('. ', '，')}${left(st, q)}` : full(st)}${t ? _(` Start at the ${NAME[t][0]}.`, `先投${NAME[t][1]}。`) : ''}`); }
     if (L.src === 'manual') { const q = C.steps[i], z = targets(COURTS[L.s.court], q)[0]; L.spot = z && !q.alt ? z.map(v => +v.toFixed(2)) : null; Live.court(); } paint(L);
   }
-  const go = (L, pre) => enter(L, L.c.i + 1, pre);
+  // 換點時報剛才那個點的成績。同一個點連著好幾步（例如每點六球）就等離開那個點再一起報
+  const spot = s => s.rest || s.ready ? null : [s.sec, s.from || s.sp || (s.alt || []).join(), s.r && !s.from && s.how == null && s.sec == null ? s.r : '', s.m || ''].join('|');
+  const spotName = s => { const n = s.from || s.how !== 'form' && s.how !== 'ft' && s.sp; return n ? _(cap(NAME[n][0]), NAME[n][1]) : s.how === 'form' ? _(`${s.m} m`, `離籃框 ${s.m} 公尺`) : s.how === 'ft' ? _('Free throws', '罰球') : s.alt ? _(`${cap(NAME[s.alt[0]][0])} and ${NAME[s.alt[1]][0]}`, `${NAME[s.alt[0]][1]}和${NAME[s.alt[1]][1]}`) : _('This part', '這一段'); };
+  function report(C, i) {
+    const k = C.steps[i] && spot(C.steps[i]); if (!k || new Set(C.steps.map(spot).filter(Boolean)).size < 2) return ''; let from = i; while (from && spot(C.steps[from - 1]) === k) from--;
+    if (C.steps[i + 1] && spot(C.steps[i + 1]) === k) return ''; const a = [...C.got].filter(e => e[1].i >= from && e[1].i <= i).map(e => e[0].m), m = a.reduce((x, y) => x + y, 0);
+    return a.length ? _(`${spotName(C.steps[i])}: ${m} of ${a.length}, ${pct(m, a.length)}. `, `${spotName(C.steps[i])} ${a.length} 投 ${m} 中，${pct(m, a.length)}。`) : '';
+  }
+  const go = (L, pre, done = '') => enter(L, L.c.i + 1, pre + (report(L.c, L.c.i) || done));
   // 每次紀錄有變（新的一球、改判、復原）都會來這裡對一次
   function sync(L) {
     const C = L.c; if (!C || L.ending) return; if (C.i < 0) { if (!L.s.shots.length) return; enter(L, C.steps[0].ready ? 1 : 0); }
-    const court = COURTS[L.s.court], a = L.s.shots; let say = '', free = '', back = -1, touched = false;
+    const court = COURTS[L.s.court], a = L.s.shots; let say = '', free = '', late = '', back = -1, touched = false;
     const check = i => { if (C.ok.has(i) && !prog(C, i).ok) { C.ok.delete(i); back = i; } };
     for (const [s, e] of C.got) { if (e.home !== L.s) continue; if (!a.includes(s)) { C.got.delete(s); if (e.i >= 0) { touched = true; check(e.i); say ||= _('Undone. ', '取消一球。'); } } else if (e.m !== s.m) { e.m = s.m; if (e.i >= 0) { touched = true; check(e.i); say = s.m ? _('Changed to a make. ', '改判進球。') : _('Changed to a miss. ', '改判沒進。'); } } }
     for (const s of a) {
@@ -152,10 +160,11 @@ const Coach = (() => {
       const st = C.steps[i]; if (!st || st.rest || st.ready || i === C.i && C.fin) continue;
       if (s.x != null && !s.h && !s.g && C.off < 3) { if (!onSpot(court, st, s)) { if (++C.off < 3) { C.heard = C.now; talk(st.sp || st.alt ? _(`That one doesn’t count. Go to: ${title(st)}.`, `這球不算，位置是${title(st)}。`) : _(`That one doesn’t count. Shoot a ${RANGE[st.r][0]}.`, `這球不算，要投${RANGE[st.r][1]}。`)); continue; } free = _('I’ll stop checking your spot. ', '接下來不檢查位置，每球都算。'); } else C.off = 0; }
       if (s.x == null && st.sp && !s.h) { [s.x, s.y] = at(court, st.sp, st.r).map(v => +v.toFixed(2)); s.g = 1; } // 鏡頭看不出站位時，用教練指定的位置
-      e.i = s.z = i; touched = true; if (i === C.i) say = s.m ? _('Good. ', '進。') : st.row && prog(C, i).a > 1 ? _('Miss. Start over. ', '沒進，重新數。') : _('Miss. ', '沒進。'); C.heard = C.now; C.quiet = 0;
+      e.i = s.z = i; touched = true; if (i !== C.i) late = report(C, i); else say = s.m ? _('Good. ', '進。') : st.row && prog(C, i).a > 1 ? _('Miss. Start over. ', '沒進，重新數。') : _('Miss. ', '沒進。'); C.heard = C.now; C.quiet = 0;
     }
     say = free + say; if (!touched) return; if (back >= 0) { C.fin = null; return enter(L, back, say); }
-    const st = C.steps[C.i]; if (!st || st.rest || st.ready || C.fin) return paint(L); const q = prog(C); if (q.ok) { C.ok.add(C.i); return go(L, st.pro || st.lives || C.i === C.steps.length - 1 ? say : say + _('Done. ', '完成。')); }
+    if (late && !C.fin) { talk(_('One more counted. ', '最後一球也算。') + late + now(L)); return paint(L); }
+    const st = C.steps[C.i]; if (!st || st.rest || st.ready || C.fin) return paint(L); const q = prog(C); if (q.ok) { C.ok.add(C.i); return go(L, say, st.pro || st.lives || C.i === C.steps.length - 1 ? '' : _('Done. ', '完成。')); }
     if (!st.secs) { const t = turn(st, q); talk(say + left(st, q) + (t ? _(` Now the ${NAME[t][0]}.`, `換${NAME[t][1]}。`) : '')); } else if (say) talk(say + left(st, q)); paint(L);
   }
   function finish(L, pre = '') {
