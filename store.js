@@ -93,7 +93,7 @@ const Clips = (() => {
     },
     has: async id => Clips.lost(id) || (await tx('readonly', s => s.count(range(id))).catch(() => 0)) > 0,
     remove: id => { for (const k of mem.keys()) if (k.startsWith(id + ':')) mem.delete(k); return tx('readwrite', s => { s.delete('t' + id); return s.delete(range(id)); }).catch(() => {}); },
-    clear: () => tx('readwrite', s => s.clear()),
+    clear: () => tx('readwrite', s => { s.delete(IDBKeyRange.upperBound('tcard-', true)); return s.delete(IDBKeyRange.lowerBound('tcard-\uffff', true)); }), // 球員卡的照片（tcard-…）留著
   };
 })();
 
