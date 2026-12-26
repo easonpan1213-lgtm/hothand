@@ -31,7 +31,7 @@ const moveRows = s => {
 };
 const movesHTML = (s, B, runs) => {
   const by = moveRows(s);
-  return `${B ? `<section class="sec"><h2>${_('Dribbles', '運球')}</h2><div class="stats s">${dribs(s, B, runs).map(([v, t]) => `<div><b class="num">${v}</b>${t}</div>`).join('')}</div></section>` : ''}
+  return `${B ? `<section class="sec"><h2>${_('Dribbles', '運球')}</h2><div class="stats s">${dribs(s, B, runs).map(([v, t]) => `<div><b class="num">${v}</b>${t}</div>`).join('')}</div>${B === s.shots.reduce((x, q) => x + (q.n || 0), 0) ? `<p class="mut sm" style="margin-top:12px">${_('Counted from when you start your move until you shoot. Dribbling back to your spot isn’t counted.', '從你開始做動作算到出手，運球走回定位的不算。')}</p>` : ''}</section>` : ''}
     ${by.length ? `<section class="sec"><h2>${_('Moves', '動作')}</h2>${by.map(r => `<div class="row"><div><p><b>${r.name}</b></p><small class="mut">${r.fact}</small></div><div><span class="num">${pct(r.m, r.n)}</span><small class="mut" style="text-align:right">${r.m}/${r.n}</small></div></div>`).join('')}<p class="mut sm" style="margin-top:12px">${_('Judged automatically from how you moved. Dribbles hidden behind your body aren’t counted. Tap a shot in the timeline to fix one.', '依照移動方式自動判斷。被身體擋住的運球數不到。判錯的話，點時間軸上的那一球就能修改。')}</p></section>` : ''}`;
 };
 // 沒進的原因：方向圖、一句結論，再依距離分開看

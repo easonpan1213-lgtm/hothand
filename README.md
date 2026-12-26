@@ -1,6 +1,6 @@
 # hothand
 
-Basketball shot tracker that runs in the browser. Point your phone at the hoop and it counts makes and misses, draws the ball path, and builds a shot map and heat zones. It also counts dribbles and labels each shot: spot-up, on the move, pull-up, layup or floater.
+Basketball shot tracker that runs in the browser. Point your phone at the hoop and it counts makes and misses, draws the ball path, and builds a shot map and heat zones. It also counts the dribbles in each move, from the moment you start it until you shoot, and labels each shot: spot-up, on the move, pull-up, layup or floater.
 
 - For shots that miss, it works out whether the ball was short, long, left or right (`miss.js`), and shows the habit across a workout. When the video doesn't settle it, the shot is marked not sure.
 - No account. Stats and videos stay in your browser. Use **Me > Export backup** to move stats to another device.

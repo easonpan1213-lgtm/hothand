@@ -678,6 +678,12 @@ const Vision = (() => {
       const { cx, cy, R } = this; if (this.shot.cross?.x < .5) return false;
       return this.people.filter(f => f.t > at - .1 && f.t < at + .5 && f.p.some(p => p.y0 < cy + R && p.y1 > cy + 2 * R && p.x0 < cx + .7 * R && p.x1 > cx - .7 * R)).length > 2;
     }
+    // 球飛出上緣、只看到落下來時，出手是什麼時候：從落到籃框的速度算出最高點，再算出整段飛了多久
+    released(shot, t0) {
+      const p = shot.path.slice(Math.max(0, shot.pre - 4), shot.pre), a = p[0], b = p.at(-1), u = this.R / .45, dt = b.t - a.t; if (p.length < 3 || dt < .06) return t0;
+      const g = 9.81 * u, v = (b.y - a.y) / dt + g * dt / 2, k = v * v + 2 * g * (this.cy - b.y); if (v <= 0 || k <= 0) return t0; const w = Math.sqrt(k), s = w / u, z = Math.min(6.5, s); // 到籃框時每秒落下幾公尺。球比籃框靠近鏡頭時看起來會更快，超過 6.5 的（最高點超過 5.2 公尺）都是這樣
+      const at = b.t + (w - v) / g - z / 9.81 - Math.sqrt(z * z / 96.2 + .13); return s > 3 && s < 12 && t0 - at > .1 && t0 - at < 1.5 ? Math.max(at, this.people[0]?.t ?? at) : t0; // 不會早於開始看的時間
+    }
     // 軌跡和籃網一起下結論
     verdict(made, conf, at, t) {
       const n = at ? this.netSays(at) : 0, s = this.shot;
@@ -742,6 +748,7 @@ const Vision = (() => {
           const rel = edge || f.rel, side = Math.abs(rel[0]); if (!near && (f.gap < .6 || f.gap < 1.05 && f.err < 3 && f.span > .35) && side < this.half + 1.5 && rel[1] > -1.4 && rel[1] < 11) { o.pos = [Math.sign(rel[0]) * Math.min(side, this.half - .1), rel[1]]; o.guess = true; if (f.gap > .25) o.t0 = pre[0].t - f.gap; } // 不會在場外投，超出邊線一點就算在邊線上
         }
       }
+      if (o.t0 === t0 && s.path[0].y < 3.5 * s.path[0].d) o.t0 = this.released(s, t0); // 第一次看到球時已經在畫面上緣，出手比那更早
       if (near) {
         o.pos = near;
         const at = (a, b) => this.people.filter(f => f.t >= o.t0 + a && f.t <= o.t0 + b).map(f => f.p.reduce((m, p) => { const e = Math.abs(p.fx - s.feet.x); return e < s.feet.h * .5 && (!m || e < Math.abs(m.fx - s.feet.x)) ? p : m; }, null)).filter(Boolean);
