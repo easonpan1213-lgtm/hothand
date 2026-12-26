@@ -12,6 +12,7 @@ Basketball shot tracker that runs in the browser. Point your phone at the hoop a
 - **Export report** on a workout turns it into one tall picture (`report.js`), ready to save to Photos or send. It is drawn on the device.
 - **Check my form** (`form.js`) looks only at the shooting motion, with no hoop in frame. Film from the side: it finds each shot from the body, measures knee bend, elbow, lean, release time and follow-through, and replays it in slow motion with a skeleton, alone or next to another shot. In two-phone mode the second phone saves the same thing, with makes and misses marked by the first.
 - **Finale.** When a workout ends, a 3D model takes one shot while the camera runs from head to toe, and the numbers from that workout appear on the body and the ball path (`finale.js`). The knee, elbow, jump, ball peak and entry angle follow what was measured. Anything that wasn't measured is left out. It can be saved as a vertical video.
+- **Player card** (`card.js`) turns your workouts into six ratings and an overall: three, mid-range, paint, consistency, stamina and volume. It is recalculated after every workout, so it goes up and down, and it can be sent as a picture. A rating stays locked until there is enough data for it. The photo on the card is optional and stays on the device.
 - Plain static files, no build step. Serve this folder from any HTTPS host.
 
 投籃紀錄網站：用手機對著籃框，自動判斷命中和沒進，產生軌跡、投籃點和熱區。不用帳號，數據和影片只存在你的瀏覽器裡。
