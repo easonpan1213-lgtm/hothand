@@ -83,7 +83,7 @@ const Coach = (() => {
 
   // ---- 建議時間：每種球大約幾秒、幾成會進。自己投過 20 球以上就用自己的命中率 ----
   function rates(player) {
-    const z = { three: [0, 0], mid: [0, 0] }; let n = 0; for (const s of Store.list()) { if (s.player !== player || n > 600) continue; const c = COURTS[s.court] || COURTS.fiba; for (const q of s.shots) if (q.x != null && Math.hypot(q.x, q.y) > RA) { n++; const r = z[isThree(c, q.x, q.y) ? 'three' : 'mid']; r[0] += q.m; r[1]++; } }
+    const z = { three: [0, 0], mid: [0, 0] }; let n = 0; for (const s of Who.all()) { if (s.player !== player || n > 600) continue; const c = COURTS[s.court] || COURTS.fiba; for (const q of s.shots) if (q.x != null && Math.hypot(q.x, q.y) > RA) { n++; const r = z[isThree(c, q.x, q.y) ? 'three' : 'mid']; r[0] += q.m; r[1]++; } }
     const get = (k, d) => z[k][1] >= 20 ? Math.max(.2, Math.min(.85, z[k][0] / z[k][1])) : d; return { three: get('three', .33), mid: get('mid', .42), own: z.three[1] >= 20 || z.mid[1] >= 20 };
   }
   function minutes(p, player = Store.cfg.player) {
@@ -97,13 +97,13 @@ const Coach = (() => {
   }
   // 今天適合哪種強度：看最近兩天和這週練了多少
   function advise(player = Store.cfg.player) {
-    const h48 = Date.now() - 48 * 36e5, wk = Date.now() - 7 * 864e5, a = Store.list().filter(s => s.player === player && s.start > wk), lv = s => s.play?.k === 'plan' && s.play.end ? PLANS[s.play.id].lv : 0, two = a.filter(s => s.start > h48), n = two.reduce((x, s) => x + s.shots.length, 0), wn = a.reduce((x, s) => x + s.shots.length, 0);
+    const h48 = Date.now() - 48 * 36e5, wk = Date.now() - 7 * 864e5, a = Who.all().filter(s => s.player === player && s.start > wk), lv = s => s.play?.k === 'plan' && s.play.end ? PLANS[s.play.id].lv : 0, two = a.filter(s => s.start > h48), n = two.reduce((x, s) => x + s.shots.length, 0), wn = a.reduce((x, s) => x + s.shots.length, 0);
     if (two.some(s => lv(s) === 3)) return [1, _('You did a hard one in the last two days.', '你這兩天練過高強度，今天放鬆投就好。')]; if (n >= 250) return [1, _(`You took ${n} shots in the last two days.`, `你這兩天已經投了 ${n} 球，今天放鬆投就好。`)];
     if (wn < 60) return [n ? 2 : 1, n ? _('You’re warming back up this week.', '這週剛開始練，先從中等強度開始。') : _('It’s been a quiet week. Start light and build up.', '這週還沒怎麼投，先從輕鬆的開始。')];
     if (a.some(s => lv(s) === 2) && a.filter(s => lv(s) === 3).length < 2) return [3, _('You’ve been keeping up and had time to recover.', '這週有穩定在練，也有休息到，可以拚一次。')]; return [2, _('You’re shooting regularly this week.', '這週有在投，中等強度剛好。')];
   }
   function weak(player = Store.cfg.player) {
-    const z = {}; for (const s of Store.list()) if (s.player === player && s.start > Date.now() - 60 * 864e5) { const c = COURTS[s.court] || COURTS.fiba; for (const q of s.shots) if (q.x != null) { const o = z[zoneOf(c, q.x, q.y)] ||= { m: 0, n: 0 }; o.n++; o.m += q.m; } }
+    const z = {}; for (const s of Who.all()) if (s.player === player && s.start > Date.now() - 60 * 864e5) { const c = COURTS[s.court] || COURTS.fiba; for (const q of s.shots) if (q.x != null) { const o = z[zoneOf(c, q.x, q.y)] ||= { m: 0, n: 0 }; o.n++; o.m += q.m; } }
     const gap = ([k, o]) => o.m / o.n - (HOT[k === 'rim' ? 'rim' : 'lm rm le re'.includes(k) ? 'mid' : 'three'][0]); return Object.entries(z).filter(e => e[1].n >= 5).sort((a, b) => gap(a) - gap(b)).slice(0, 3).map(([k, o]) => ({ k, ...o }));
   }
 

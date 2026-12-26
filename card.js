@@ -32,7 +32,7 @@ const Card = (() => {
     const on = AREA.some(z => r[z].v != null) ? KEYS.filter(k => r[k].v != null) : []; const ovr = on.length ? cap(on.reduce((x, k) => x + WT[k] * r[k].v, 0) / on.reduce((x, k) => x + WT[k], 0)) : null;
     return { r, ovr, tier: ovr == null ? 'none' : ovr < 70 ? 'bronze' : ovr < 80 ? 'silver' : ovr < 88 ? 'gold' : 'diamond' };
   }
-  const mine = id => Store.list().filter(s => s.player === id && s.shots.length).sort((a, b) => a.start - b.start);
+  const mine = id => Who.all().filter(s => s.player === id && s.shots.length).sort((a, b) => a.start - b.start);
   // 到某次練習為止的卡片，和前一次相比
   function at(id, sid) {
     let S = mine(id); if (sid) { const i = S.findIndex(s => s.id === sid); if (i < 0) return null; S = S.slice(0, i + 1); } if (!S.length) return null;
