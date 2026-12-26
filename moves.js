@@ -18,11 +18,11 @@ const Moves = (() => {
       this.way.push({ t, men: men.map(p => ({ x: p.x, y: p.y1, m: p.m, s: this.shirt(px, p), cut: p.y1 + (det.lock?.dy || 0) > det.h - 6 })) }); // s：衣服顏色，cut：腳在畫面外，站的位置不準
       while (this.way[0].t < t - 16) this.way.shift();
       const fly = det.shot?.path.at(-1); if (fly?.t === t) this.learn(this.tint(px, fly));
-      // 每顆候選球記下是誰腳邊的 (bx)、腳底多高 (f)、那裡每公尺幾像素 (m)
+      // 每顆候選球記下是誰腳邊的 (bx)、腳底多高 (f)、那裡每公尺幾像素 (m)、旁邊有沒有認出人 (p)
       const add = b => {
         let o = null; for (const p of men) { const e = b.d / BALL / p.m, gap = Math.max(0, p.x0 - b.x, b.x - p.x1) / p.m; if (e > .35 && e < 1.5 && gap < .8 && b.y < p.y1 + .4 * p.m && b.y > p.y1 - 1.9 * p.m && (!o || Math.abs(Math.log(e / .8)) < o.e)) o = { e: Math.abs(Math.log(e / .8)), m: p.m }; }
-        if (!o && (b.d < .9 * det.D || b.d > 6 * det.D)) return; o = o ? o.m : b.d / BALL / .9; if (o < .85 * det.D / BALL) return; o = this.stand(b, o); // 比籃框還遠的人不是在練習的人
-        if (o && !c.some(q => Math.hypot(q.x - b.x, q.y - b.y) < .6 * BALL * o.m)) c.push({ x: b.x, y: b.y, d: b.d, l: b.l || 0, w: (b.l ? [0, .6, .9, 1][b.l] : .35) * (b.round === false ? .8 : 1), r: b.round === false ? 0 : 1, o: b.l === 3 && this.color?.[0] - this.color?.[1] > .3 ? 1 : 0, m: o.m, f: o.f, bx: o.bx });
+        if (!o && (b.d < .9 * det.D || b.d > 6 * det.D)) return; const near = o; o = o ? o.m : b.d / BALL / .9; if (o < .85 * det.D / BALL) return; const own = near ? 1 : 0; o = this.stand(b, o); // 比籃框還遠的人不是在練習的人
+        if (o && !c.some(q => Math.hypot(q.x - b.x, q.y - b.y) < .6 * BALL * o.m)) c.push({ x: b.x, y: b.y, d: b.d, l: b.l || 0, w: (b.l ? [0, .6, .9, 1][b.l] : .35) * (b.round === false ? .8 : 1), r: b.round === false ? 0 : 1, o: b.l === 3 && this.color?.[0] - this.color?.[1] > .3 ? 1 : 0, p: own, m: o.m, f: o.f, bx: o.bx });
       };
       this.paint(px).forEach(add); if (this.odd > this.seen.length) det.balls.forEach(add); // 不是橘色的球只能靠形狀
       F.push({ t, c, men }); while (F.length > 2 && F[0].t < t - .8) F.shift();
@@ -92,7 +92,7 @@ const Moves = (() => {
         for (const c of F[j].c) { const vy = (q.y - c.y) / m, vx = (c.x - q.x) / m, r = Math.hypot(vy - v * dt, Math.max(0, Math.abs(vx - u * dt) - wide(c, q) / m)); if (vy > 0 && r < .5 * v * dt + .1 && r - c.w * .04 < e && c.d / q.d > .5 && c.d / q.d < 2) { e = r - c.w * .04; z = c; } }
         if (!z) { skip++; continue; } v = (q.y - z.y) / m / dt; u = (z.x - q.x) / m / dt; q = z; i = j; skip = 0; pts.push([j, z]);
       }
-      const z = pts.at(-1)[1], clear = pts.length > 3 && pts.every(p => p[1].r || p[1].o) && (a.f - a.y) / m < .4 && (z.f - z.y) / m > .65 && (z.f - z.y) / m < 1.3 && med(pts.map(p => p[1].d / p[1].m)) > .6 * BALL; return { clear, tc, xc, m, h, v: v0, u: u0 * dir, pts, w: pts.reduce((s, p) => s + p[1].w, 0), rise: (a.y - z.y) / m + Math.max(0, h), bx: a.bx, f: a.f, far: Math.abs(z.x - z.bx) / m };
+      const z = pts.at(-1)[1], clear = pts.length > 3 && pts.every(p => p[1].p && (p[1].r || p[1].o)) && (a.f - a.y) / m < .4 && (z.f - z.y) / m > .65 && (z.f - z.y) / m < 1.3 && med(pts.map(p => p[1].d / p[1].m)) > .6 * BALL; return { clear, tc, xc, m, h, v: v0, u: u0 * dir, pts, w: pts.reduce((s, p) => s + p[1].w, 0), rise: (a.y - z.y) / m + Math.max(0, h), bx: a.bx, f: a.f, far: Math.abs(z.x - z.bx) / m };
     }
     // 找 (from, to] 這段時間裡的落地：一段往下、一段往上，在地面的同一點接起來；另一段被身體擋住時，剩下那段要夠清楚
     pivot(from, to) {
@@ -119,17 +119,17 @@ const Moves = (() => {
       }
       if (hit) this.hits.sort((a, b) => a.t - b.t); return hit;
     }
-    // 真的是球：腰部以下至少兩格看得出是球，其中一格靠近地面，而且看得到圓形。手、膝蓋、鞋子晃動時也會上下跑，但不是圓的。
+    // 真的是球：腰部以下至少兩格看得出是球，其中一格靠近地面，而且看得到圓形，大小也要夠。手、膝蓋、鞋子晃動時也會上下跑，但不是圓的。
     // 學到這顆球的顏色以後，被腿擋住一部分、不圓但顏色很像的也算看得出來；一路從腳踝高度到大腿高度都是球的顏色 (clear)，就不必是圓的
     ball(a, b) {
-      if (a?.clear || b?.clear) return true; const s = new Set(), all = new Set(); let low = 0, round = 0;
-      for (const g of [a, b]) for (const [i, c] of g?.pts || []) { const z = (c.f - c.y) / c.m; if (z > .95) continue; all.add(i); if (c.r) round = 1; if (c.r || c.o) { s.add(i); if (z < .62) low = 1; } }
-      return low && round && (s.size > 1 || a && b && all.size > 3 && Math.min(a.rise, b.rise) > .4);
+      if (a?.clear || b?.clear) return true; const s = new Set(), all = new Set(); let low = 0, round = 0, big = 0;
+      for (const g of [a, b]) for (const [i, c] of g?.pts || []) { const z = (c.f - c.y) / c.m; if (z > .95) continue; all.add(i); if (c.r) round = 1; if (z < .9 && c.d > .5 * BALL * c.m) big = 1; if (c.r || c.o) { s.add(i); if (z < .62) low = 1; } }
+      return low && round && big && (s.size > 1 || a && b && all.size > 3 && Math.min(a.rise, b.rise) > .4);
     }
     // 球在身體另一側，只在膝蓋以下露出來：至少五格都是球的顏色，很快落下又很快彈起，中間看得到圓形
     vee(a, b) {
       if (!a || !b || Math.min(a.v, b.v) < 3 || Math.min(a.rise, b.rise) < .3) return false; const c = [...new Set([...a.pts, ...b.pts].map(p => p[1]))];
-      return c.length > 4 && c.every(q => q.l === 3) && c.some(q => q.r) && c.some(q => (q.f - q.y) / q.m < .32) && med(c.map(q => q.d / q.m)) > .6 * BALL;
+      return c.length > 4 && c.every(q => q.p && q.l === 3) && c.some(q => q.r) && c.some(q => (q.f - q.y) / q.m < .32) && med(c.map(q => q.d / q.m)) > .6 * BALL;
     }
     // 人橫向移動的速度 (公尺/秒)
     speed(p, t) {
@@ -195,7 +195,7 @@ const Moves = (() => {
     // 出手前這個人從開始做動作到出手運了幾次。中間停太久，前面的就不是同一個動作
     // seen 是最後看到這個人的時間（出手時可能已經退到畫面邊緣外）
     before(t0, box, m, seen = t0) {
-      const way = box && this.trail(seen, box.fx, box.y1, m), last = Math.max(0, ...this.ends.filter(t => t < t0 - .5)), from = Math.max(last + .4, way?.length > 4 ? this.start(way, t0) : t0 - 8), run = [];
+      const way = box && this.trail(seen, box.fx, box.y1, m), last = Math.max(-9, ...this.ends.filter(t => t < t0 - .5)), from = Math.max(last + .4, way?.length > 4 ? this.start(way, t0) : t0 - 8), run = [];
       const at = t => way.reduce((o, q) => Math.abs(q.t - t) < Math.abs(o.t - t) ? q : o), h = this.hits.filter(q => q.t > from && q.t < t0 - .35).reverse(); // 最後一次落地到出手，球要先回到手上再舉起來
       for (const q of h) {
         const gap = (run[0]?.t ?? t0) - q.t; if (gap > (run.length ? 1.7 : 2.3)) break; let near;
