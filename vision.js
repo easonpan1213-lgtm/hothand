@@ -456,7 +456,7 @@ const Vision = (() => {
       for (const c of free) {
         const k = { pts: [c], vx: 0, vy: 0 };
         if (c.y < 3.5 * c.d) { // 從上緣回來，接回原本那條
-          const i = this.gone.findIndex(q => { const a = q.pts[q.pts.length - 1]; return Math.abs(c.x - (a.x + q.vx * (t - a.t) * .8)) < 3 * this.R + .3 * Math.abs(q.vx) * (t - a.t); });
+          const i = this.gone.findIndex(q => { const a = q.pts[q.pts.length - 1]; return Math.abs(c.x - (a.x + q.vx * (t - a.t) * .8)) < 3 * this.R + .3 * Math.abs(q.vx) * (t - a.t) && this.airtime(q, c) < .6; }); // 飛的時間也要合理：進球後在地上彈起來的球，也會往上飛到看不見
           if (i >= 0) k.before = this.gone.splice(i, 1)[0].pts;
         }
         this.tracks.push(k);
@@ -524,12 +524,17 @@ const Vision = (() => {
 
     // 一出現就在籃框上方快速往下掉：前半段飛在畫面外，或被雜亂的背景蓋住
     plunge(k) { const p = k.pts, a = p[0], b = p[Math.min(p.length - 1, 3)]; return a.y < this.cy - this.R && (b.y - a.y) / (b.t - a.t) > 4 * this.R; }
+    // 往上飛出去的 q 如果就是現在掉下來的 c，照重力該飛多久？回傳和實際時間差幾倍（取對數，0 是剛好）
+    airtime(q, c) {
+      const a = q.pts[q.pts.length - 1], g = this.g * (a.d + c.d) / 2 / this.D, top = Math.min(c.y - .2 * this.R, a.y - q.vy * q.vy / 2 / g);
+      return Math.abs(Math.log((c.t - a.t) / (-q.vy / g + Math.sqrt(2 * Math.max(0, c.y - top) / g))));
+    }
     // 找出這顆球出手時的那段軌跡：照重力推算，飛這麼久應該剛好落到這裡
     rejoin(k) {
       const c = k.pts[0]; let best = -1, be = .55;
       this.gone.forEach((q, i) => {
-        const a = q.pts[q.pts.length - 1], dt = c.t - a.t; if (dt < .05 || q === k) return; const g = this.g * (a.d + c.d) / 2 / this.D, top = Math.min(c.y - .2 * this.R, a.y - q.vy * q.vy / 2 / g), T = -q.vy / g + Math.sqrt(2 * Math.max(0, c.y - top) / g);
-        const e = Math.abs(Math.log(dt / T)) + Math.max(0, Math.abs(c.x - a.x - q.vx * .85 * dt) - 1.5 * this.R) / (2 * this.R + Math.abs(q.vx) * dt); if (e < be) { be = e; best = i; }
+        const a = q.pts[q.pts.length - 1], dt = c.t - a.t; if (dt < .05 || q === k) return;
+        const e = this.airtime(q, c) + Math.max(0, Math.abs(c.x - a.x - q.vx * .85 * dt) - 1.5 * this.R) / (2 * this.R + Math.abs(q.vx) * dt); if (e < be) { be = e; best = i; }
       });
       return best < 0 ? undefined : this.gone.splice(best, 1)[0].pts;
     }
@@ -946,11 +951,11 @@ const Vision = (() => {
     };
 
     const all = [], best = (a, b) => b.rate - a.rate, span = (c, r, st) => { const v = []; for (let q = c - r; q <= c + r + 1e-6; q += st) v.push(q); return v; };
-    const wide = [...span(-13, 3.2, .8), ...span(0, 9, .6), ...span(13, 3.2, .8)], xs = near ? span(near[0], 1.5, .6) : wide, Ds = near ? span(near[1], 1.5, .6) : [3, 3.8, 4.6, 5.3, ...span(11, 5, .6)], zs = span(1.8, 1, .4), ks = [.74, .82, .9, 1, 1.11, 1.23, 1.36];
+    const xs = near ? span(near[0], 1.5, .6) : span(0, 9, .6), Ds = near ? span(near[1], 1.5, .6) : span(11, 5, .6), zs = span(1.8, 1, .4), ks = [.74, .82, .9, 1, 1.11, 1.23, 1.36];
     for (const sg of [1, -1]) {
-      const S = glow(sg), top = [], pick = []; for (const D of Ds) for (const x of xs) if (near || D > 5.5 || Math.abs(x) > 6) for (const z of zs) for (const kk of ks) { const a = [x, D, z, 0, kk, 0, 0], s = rough(S, a); if (s > .15) top.push([s, a]); }
+      const S = glow(sg), top = [], pick = []; for (const D of Ds) for (const x of xs) for (const z of zs) for (const kk of ks) { const a = [x, D, z, 0, kk, 0, 0], s = rough(S, a); if (s > .15) top.push([s, a]); }
       top.sort((a, b) => b[0] - a[0]);
-      for (const [, a] of top.slice(0, 3000)) { if (pick.length > 23) break; if (!pick.some(p => Math.abs(p[0] - a[0]) < 1.3 && Math.abs(p[1] - a[1]) < 1.3 && Math.abs(p[2] - a[2]) < .7 && Math.abs(Math.log(p[4] / a[4])) < .15)) pick.push(a); }
+      for (const [, a] of top.slice(0, 3000)) { if (pick.length > 39) break; if (!pick.some(p => Math.abs(p[0] - a[0]) < 1.3 && Math.abs(p[1] - a[1]) < 1.3 && Math.abs(p[2] - a[2]) < .7 && Math.abs(Math.log(p[4] / a[4])) < .15)) pick.push(a); }
       for (const a of pick) all.push(grade(sg, fine(sg, a, [14, 11, 9, 7, 6])));
     }
     if (!all.length) return null; all.sort(best); all.unshift(...all.slice(0, 4).map(q => grade(q.sg, fine(q.sg, q.a, [6, 5, 4]))).sort(best));
@@ -962,7 +967,7 @@ const Vision = (() => {
     const firm = hit > .62 && rate - rival > .08 && [0, 1].every(i => N[i] > 7 && on(i) > .55) && (N[2] > 9 && on(2) > .6 || sum(I, bow.filter(i => N[i] > 7 && on(i) >= .6)) > 19) && (arc < 14 || sum(I, bow) > .62 * arc);
     // 從場邊拍，罰球線和弧線常被人擋住或只露出一段：很多段線都壓得準、其他對法又差很多，一樣可信。至少要有一條禁區邊線、一條橫線，還有三分線的一段
     const fit = i => N[i] > 4 && on(i) >= .6, some = (v, n, m = .6) => v.some(i => N[i] > n && on(i) >= m);
-    const good = firm || hit > .68 && rate - rival > .15 && N.filter((_, i) => i < 12 && fit(i)).length > 4 && some([0, 1], 7, .55) && some([2, 3, 4, 5], 6) && some([6, 7, 8, 9, 10, 11], 4);
+    const good = firm || hit > .74 && rate - rival > .15 && N.filter((_, i) => i < 12 && fit(i)).length > 4 && some([0, 1], 7, .55) && some([2, 3, 4, 5], 6) && some([6, 7, 8, 9, 10, 11], 4);
     const r = good ? [-1, 1].map(s => view(c, w, h, s * RIM / 2 * Math.cos(c[4]), s * RIM / 2 * Math.sin(c[4]), 3.05).slice(0, 2)) : rim;
     return { good, hit, rate, rival, cam: c, rim: r, lane: paint(court).map(p => view(c, w, h, p[0], p[1], 0).slice(0, 2)) };
   }

@@ -137,10 +137,10 @@ const Live = (() => {
     }
     await go(f.tap || weak > n / 2 ? 0 : end); return [f, a];
   }
-  // 鏡頭轉了方向或剪接過，但人多半還站在原地：這一格自己對不準的話，從上次對準的鏡頭位置再對一次，算出同一個地方就相信
+  // 鏡頭轉了方向或剪接過，但人多半還站在原地：從上次對準的鏡頭位置再對一次，算出同一個地方就相信，除非重新找的明顯比較貼合
   function realign(px, W, H, rim, was) {
-    const a = align(px, W, H, rim); if (a?.good || !was?.good) return a; const c = was.cam, b = Vision.alignCourt(px, W, H, rim, COURTS[was.court], c);
-    return b && (b.good || b.rate > .5 && Math.hypot(b.cam[0] - c[0], b.cam[1] - c[1]) < .5 && Math.abs(b.cam[2] - c[2]) < .4) ? { ...b, good: true, court: was.court } : a;
+    const a = align(px, W, H, rim); if (!was?.good) return a; const c = was.cam, b = Vision.alignCourt(px, W, H, rim, COURTS[was.court], c);
+    return b && (b.good || b.rate > .5) && Math.hypot(b.cam[0] - c[0], b.cam[1] - c[1]) < .5 && Math.abs(b.cam[2] - c[2]) < .4 && b.rate > (a?.good ? a.rate : 0) - .05 ? { ...b, good: true, court: was.court } : a;
   }
   async function lock(f, a, W, H) {
     const l = L; if (L.began && !f.tap && L.seen.length > 1 && !a?.good) { const wide = q => q.rim[1][0] - q.rim[0][0], k = Math.max(...L.seen.slice(-3).map(wide)) / wide(f); if (k > 1 && k < 1.5) { const m = (f.rim[0][0] + f.rim[1][0]) / 2; f = { ...f, rim: f.rim.map(p => [m + (p[0] - m) * k, p[1]]) }; } } // 影格模糊時籃框會量得偏窄
@@ -213,7 +213,7 @@ const Live = (() => {
   async function seek() {
     if (!L || L.step !== 'find') return; const l = L, again = ms => { l.ft = setTimeout(seek, ms); }; L.tries++;
     if (L.src === 'demo') L.gym.step(.2); // 示範的人先走動一下
-    if (L.src === 'file' && (L.tries > 1 || L.began)) { const v = $('#vid'); L.at = L.began ? Math.min(v.duration - .05, L.at + (L.tries > 1 ? .1 : 0)) : Math.min(v.duration - .1, L.tries < 5 ? L.tries * .6 : 3 + (L.tries - 4) ** 2 * 1.2); await new Promise(r => { v.onseeked = r; setTimeout(r, 1500); v.currentTime = L.at; }); // 等畫面真的跳到那一格再看
+    if (L.src === 'file' && (L.tries > 1 || L.began)) { const v = $('#vid'); L.at = L.began ? Math.min(v.duration - .05, L.at + (L.tries > 1 ? .1 : 0)) : Math.min(v.duration - .1, L.tries < 5 ? L.tries * .6 : L.tries * .618 % 1 * v.duration); await new Promise(r => { v.onseeked = r; setTimeout(r, 1500); v.currentTime = L.at; }); // 等畫面真的跳到那一格再看
       if (L !== l || l.step !== 'find') return; }
     const [px, W, H] = grab(), f = Vision.findHoop(px, W, H);
     if (f?.sure) {
@@ -222,7 +222,7 @@ const Live = (() => {
         let a = realign(px, W, H, f.rim, L.home);
         if (a?.good && L.src === 'camera') { const p = L.spotted; L.spotted = a.cam; if (!p || Math.hypot(p[0] - a.cam[0], p[1] - a.cam[1]) > .8) a = null; } // 連續兩次算出同一個鏡頭位置才相信
         if (!a?.good && n > 6 && !f.hoop && f.score < 1 && !L.began) return lost(); // 不太像籃框，又沒有球場線可以佐證
-        if (a?.good || n > (L.began && L.tier === 'basic' ? 1 : L.src === 'file' && !L.began ? 9 : 6)) return lock(f, a, W, H); // 本來就測不到站位的影片，跟丟後找到籃框就馬上接著看
+        if (a?.good || n > (L.began && L.tier === 'basic' ? 1 : L.src === 'file' && !L.began ? 12 : 6) || L.src === 'file' && L.tries > 20) return lock(f, a, W, H); // 本來就測不到站位的影片，跟丟後找到籃框就馬上接著看
         say(_('Found the hoop. Lining up the court…', '找到籃框了，正在對準地上的線…'));
       }
     } else if (f?.hoop && L.src === 'camera' && !L.side && near(f) && L.maybe.n > 4) { return lock({ ...f, hoop: false }, align(px, W, H, f.rim), W, H); // 像籃框，但畫面裡還有別的也像：一直在同一個地方就先圈起來，請使用者確認
