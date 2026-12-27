@@ -98,6 +98,6 @@ const Miss = (() => {
     const p = S.map(v => v / sum), pick = i => p[i] > .8 ? 1 : p[i + 1] > .8 ? 2 : 0; return { k: pick(0) + 3 * pick(2), p };
   }
   const read = (e, d) => { const g = scan(e, d); let r; do r = g.next(); while (!r.done); return r.value; };
-  return { DIR, scan, read, bounce, count, habit, title };
+  return { DIR, depth, scan, read, bounce, count, habit, title };
 })();
 self.Miss = Miss;
