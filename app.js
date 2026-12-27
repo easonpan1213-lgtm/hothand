@@ -103,6 +103,8 @@ const views = {
 
   plans() { Coach.page(V, U, 'plan'); },
 
+  myplan() { Coach.editor(V, U); },
+
   card() { Card.page(V, U); },
 
   log() {
@@ -176,6 +178,7 @@ const views = {
     ${tiles.length ? `<section class="sec"><h2>${_('Shooting form, average', '投籃姿勢（平均）')}</h2><div class="tiles">${tiles.map(t => `<div>${t[0]}<b class="num">${t[1]}<small> ${t[2]}</small></b>${t[3]}</div>`).join('')}</div><p class="mut sm" style="margin-top:14px">${s.duo ? _('Estimated from video, so compare against yourself.', '從影片推估，適合跟自己比較。') : _('Estimated from one camera, so compare against yourself. Knee and elbow are the least exact.', '從單一鏡頭推估，適合跟自己比較。屈膝和手肘的誤差最大。')}</p></section>` : ''}
     <div class="two">${R.length ? `<section class="sec"><h2>${_('Release time, average ', '出手時間，平均 ')}${mean(R.map(r => r.v)).toFixed(2)}${_(' s', ' 秒')}</h2>${barsSVG(R, { unit: _(' s', ' 秒'), fix: 2 })}<p class="mut sm">${_('Seconds from the ball’s lowest point to release, by shot number.', '從球在最低點舉起到離手的秒數。橫軸是第幾球。')}</p></section>` : ''}
     ${arcsSVG(sh) ? `<section class="sec"><h2>${_('Ball paths', '投籃軌跡')}</h2>${arcsSVG(sh)}<div class="key"><span><i style="background:#ff2b2b"></i>${_('Make, solid', '命中（實線）')}</span><span><i style="background:#ff9a9a"></i>${_('Miss, dashed', '沒進（虛線）')}</span></div></section>` : ''}</div>
+    <section id="flg" class="sec" hidden></section>
     <section class="sec" ${sh.length || runs.length ? '' : 'hidden'}><h2>${_('Timeline', '時間軸')}</h2>${ub ? `<p class="mut" style="margin-bottom:8px">${_(`${shotsN(ub)} marked not sure. Tap to confirm or fix.`, `有 ${ub} 球判斷不確定，點進去可以確認或修改。`)}</p>` : ''}<div class="shots">${[...sh.map((q, i) => ({ t: q.t, h: `<button class="row" data-i="${i}"><div><p><b>${i + 1}</b>  ${Moves.title(c, q) || areaName(c, q)}${q.g && !q.w ? _(' (estimated)', '（推估）') : ''}</p><small class="mut">${[clock(q.t), G && h(Who.name(s, q.u)), q.w && areaName(c, q) + (q.g ? _(' (estimated)', '（推估）') : ''), q.n != null && (q.n || q.w > 1) && Moves.drib(q.n), !q.m && Miss.title(q.i), q.a && _(`Arc ${q.a}°`, `入射 ${q.a}°`), q.r && _(`Release ${q.r}s`, `出手 ${q.r} 秒`)].filter(Boolean).join(' · ')}</small></div><div>${q.c < .6 ? `<span class="tag q">${_('Not sure', '不確定')}</span> ` : ''}<span class="tag ${q.m ? 'i' : 'o'}">${mm(q.m)}</span></div></button>` })), ...runs.map(r => ({ t: r.t, h: `<div class="row run"><div><p>${Moves.drib(r.n)}</p><small class="mut">${[clock(r.t), r.n > 1 && dur(Math.max(1, r.to - r.t)), _('No shot', '沒有出手')].filter(Boolean).join(' · ')}</small></div></div>` }))].sort((x, y) => x.t - y.t).map(r => r.h).join('')}</div></section>
     <div class="acts" style="margin-top:28px">${demo ? `<button class="pri" id="go">${_('Start practice', '開始練習')}</button>` : s.base ? '' : `<button id="del">${_('Delete workout', '刪除這次練習')}</button>`}</div></div></div>`;
     Coach.wire(s, U);
@@ -200,12 +203,12 @@ const views = {
     if ($('#go')) $('#go').onclick = start; $('.shots').onclick = e => { const b = e.target.closest('[data-i]'); if (b) editShot(s, +b.dataset.i, sv, demo); };
     if (demo) return; if ($('#del')) sure($('#del'), again(), () => { Store.remove(s.id); location.hash = 'log'; }); if ($('#ed')) $('#ed').onclick = () => editSess(s, sv); whoWire(s, sv);
     const box = $('#cl'); if (s.src === 'manual' || !await Clips.has(s.id)) return;
-    videoBox(s); const th = await Clips.getThumb(s.id), idx = f => sh.map((q, i) => f(q) ? i : -1).filter(i => i >= 0), L = [[_('All shots', '每一球'), idx(() => 1)], [_('All makes', '全部進球'), idx(q => q.m)], [_('All misses', '全部沒進'), idx(q => !q.m)]];
+    videoBox(s); Flag.panel($('#flg'), s.base || s, sv); const th = await Clips.getThumb(s.id), idx = f => sh.map((q, i) => f(q) ? i : -1).filter(i => i >= 0), L = [[_('All shots', '每一球'), idx(() => 1)], [_('All makes', '全部進球'), idx(q => q.m)], [_('All misses', '全部沒進'), idx(q => !q.m)]];
     const run = f => { let b = [], a = []; sh.forEach((q, i) => { if (f(q)) { if (q.m) a.push(i); else { if (a.length > b.length) b = a; a = []; } } }); return a.length > b.length ? a : b; };
     const s3 = run(q => q.x != null && isThree(c, q.x, q.y)), sa = run(() => 1); if (s3.length > 1) L.unshift([_('3PT streak', '三分連進'), s3]); if (sa.length > 2) L.unshift([_('Best streak', '最長連進'), sa]);
     if (!box.isConnected || !sh.length) return; const LL = L.filter(l => l[1].length); box.hidden = false;
     $('.clips', box).innerHTML = LL.map((l, i) => `<button data-c="${i}"><span ${th ? `style="background-image:url(${h(th)})"` : ''}><svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg></span><b>${l[0]}</b><small class="mut" style="display:block">${shotsN(l[1].length)}</small></button>`).join('');
-    $('.clips', box).onclick = e => { const b = e.target.closest('[data-c]'); if (b) play(s, LL[b.dataset.c][1]); };
+    $('.clips', box).onclick = e => { const b = e.target.closest('[data-c]'); if (b) play(s, LL[b.dataset.c][1], sv); };
   },
 };
 
@@ -287,14 +290,16 @@ function saveVideo(s, f) {
   pick(); d.showModal(); d.scrollTop = 0; if (can) Film.load().catch(() => {});
 }
 
-function editShot(s, i, done, demo) {
+// rep：從「這球判錯」進來的，存好後接著做回報
+function editShot(s, i, done, demo, rep) {
   const q = s.shots[i], d = $('#dlg'), S = s.base || s; let u = q.u ?? -1, pos = q.x == null ? null : [q.x, q.y], m = q.m, w = q.w || 0, y = q.i, n = q.n ?? '', f = q.f ?? ''; const re = () => { if (S.auto) S.drill = autoDrill(S); d.close(); done(); };
   const draw = () => {
-    d.innerHTML = `<h2>${_('Shot ' + (i + 1), `第 ${i + 1} 球`)}</h2><div style="margin:14px 0">${seg('em', [['1', mm(1)], ['0', mm(0)]], String(m))}</div><div class="form" style="margin-bottom:14px">${S.who ? `<label>${_('Who shot it', '誰投的')}<select id="eu">${opt([['-1', _('Not sure', '不確定')], ...S.who.map((w, j) => w && [String(j), Who.name(S, j)]).filter(Boolean), ...(S.who.length < 8 ? [['9', _('Someone else', '另一個人')]] : [])], String(u))}</select></label>` : ''}<label>${_('Move', '動作')}<select id="ew">${opt([['0', _('Not set', '未設定')], ...Object.entries(Moves.KIND).map(([k, v]) => [k, _(...v)])], String(w))}</select></label><label>${_('Dribbles before it', '出手前運球')}<input id="en" type="number" inputmode="numeric" min="0" max="99" value="${n}"></label>${m ? '' : `<label>${_('Why it missed', '沒進的原因')}<select id="ei">${opt([['', _('Not sure', '不確定')], ...[1, 2, 3, 6, 4, 7, 5, 8].map(k => [String(k), Miss.title(k)])], y ? String(y) : '')}</select></label>`}${w > 3 ? `<label>${_('Hand', '左右手')}<select id="eh">${opt([['', _('Not set', '未設定')], ['1', _('Right', '右手')], ['0', _('Left', '左手')]], String(f))}</select></label>` : ''}</div><p class="sm mut" style="margin-bottom:8px">${_('Tap the court to move the spot', '點球場可以修改站位')}</p><div id="ec">${courtSVG([], { mode: 'dot', court: s.court, mark: pos })}</div><div class="acts"><button class="pri" id="es">${_('Save', '儲存')}</button><button id="ep" hidden>${_('Watch replay', '看回放')}</button><button id="ex">${_('Delete shot', '刪除這球')}</button><button id="eq">${_('Cancel', '取消')}</button></div>`;
+    d.innerHTML = `<h2>${_('Shot ' + (i + 1), `第 ${i + 1} 球`)}</h2><div style="margin:14px 0">${seg('em', [['1', mm(1)], ['0', mm(0)]], String(m))}</div><div class="form" style="margin-bottom:14px">${S.who ? `<label>${_('Who shot it', '誰投的')}<select id="eu">${opt([['-1', _('Not sure', '不確定')], ...S.who.map((w, j) => w && [String(j), Who.name(S, j)]).filter(Boolean), ...(S.who.length < 8 ? [['9', _('Someone else', '另一個人')]] : [])], String(u))}</select></label>` : ''}<label>${_('Move', '動作')}<select id="ew">${opt([['0', _('Not set', '未設定')], ...Object.entries(Moves.KIND).map(([k, v]) => [k, _(...v)])], String(w))}</select></label><label>${_('Dribbles before it', '出手前運球')}<input id="en" type="number" inputmode="numeric" min="0" max="99" value="${n}"></label>${m ? '' : `<label>${_('Why it missed', '沒進的原因')}<select id="ei">${opt([['', _('Not sure', '不確定')], ...[1, 2, 3, 6, 4, 7, 5, 8].map(k => [String(k), Miss.title(k)])], y ? String(y) : '')}</select></label>`}${w > 3 ? `<label>${_('Hand', '左右手')}<select id="eh">${opt([['', _('Not set', '未設定')], ['1', _('Right', '右手')], ['0', _('Left', '左手')]], String(f))}</select></label>` : ''}</div><p class="sm mut" style="margin-bottom:8px">${_('Tap the court to move the spot', '點球場可以修改站位')}</p><div id="ec">${courtSVG([], { mode: 'dot', court: s.court, mark: pos })}</div><div class="acts"><button class="pri" id="es">${rep ? _('Save and report', '儲存並回報') : _('Save', '儲存')}</button><button id="ep" hidden>${_('Watch replay', '看回放')}</button><button id="er" hidden>${_('Report wrong call', '回報判錯')}</button><button id="ex">${_('Delete shot', '刪除這球')}</button><button id="eq">${_('Cancel', '取消')}</button></div>`;
     onSeg('em', v => { m = +v; draw(); }); if ($('#eu')) $('#eu').onchange = e => { u = +e.target.value; }; $('#ew').onchange = e => { w = +e.target.value; draw(); }; $('#en').onchange = e => { n = e.target.value === '' ? '' : Math.max(0, Math.min(99, Math.round(+e.target.value) || 0)); }; if ($('#ei')) $('#ei').onchange = e => { y = +e.target.value; }; if ($('#eh')) $('#eh').onchange = e => { f = e.target.value === '' ? '' : +e.target.value; }; $('#ec').onclick = e => { pos = courtPoint($('#ec svg'), e); draw(); };
-    $('#es').onclick = () => { q.m = m; q.c = 1; w ? q.w = w : delete q.w; n === '' ? delete q.n : q.n = n; if (y != null) q.i = y; w > 3 && f !== '' ? q.f = f : delete q.f; if (pos && (pos[0] !== q.x || pos[1] !== q.y)) { [q.x, q.y] = pos; delete q.g; } if (S.who && u !== (q.u ?? -1)) { if (u === 9) u = S.who.push({ p: null, c: q.s?.slice() || [] }) - 1; Who.give(S, q, u < 0 ? null : u); } re(); };
+    const save = () => { const old = Flag.snap(q); q.m = m; q.c = 1; w ? q.w = w : delete q.w; n === '' ? delete q.n : q.n = n; if (y != null) q.i = y; w > 3 && f !== '' ? q.f = f : delete q.f; if (pos && (pos[0] !== q.x || pos[1] !== q.y)) { [q.x, q.y] = pos; delete q.g; } if (S.who && u !== (q.u ?? -1)) { if (u === 9) u = S.who.push({ p: null, c: q.s?.slice() || [] }) - 1; Who.give(S, q, u < 0 ? null : u); } const hit = Flag.note(q, old); re(); return hit; };
+    $('#es').onclick = () => { const hit = save(); if (!rep) return; if (hit || q.was) Flag.build(S, [q], done); else toast(_('Nothing was changed, so there is nothing to report.', '沒有改到任何地方，所以沒有做回報。')); };
     $('#eq').onclick = () => d.close(); sure($('#ex'), again(), () => { if (S.shots.length < 2) return toast(_('This is the only shot. Delete the workout instead.', '只剩一球。要全部刪掉的話，請刪除這次練習。')); S.shots.splice(S.shots.indexOf(q), 1); re(); });
-    if (!demo) Clips.has(s.id).then(y => { const b = $('#ep'); if (y && b) { b.hidden = false; b.onclick = () => { d.close(); play(s, [i]); }; } });
+    if (!demo) Clips.has(s.id).then(y => { const b = $('#ep'); if (y && b) { b.hidden = false; b.onclick = () => { d.close(); play(s, [i], done); }; } if (y && !rep && !q.h && Flag.can(S)) { const r = $('#er'); if (r) { r.hidden = false; r.onclick = () => { const was = q.rp; if (save() || q.was && !was) Flag.build(S, [q], done); else Flag.ask(S, q, done, () => editShot(s, i, done, demo, true)); }; } } });
   }; draw(); d.showModal();
 }
 function editSess(s, done) {
@@ -305,10 +310,10 @@ function editSess(s, done) {
 }
 
 // 逐球回放：影片上疊軌跡
-async function play(s, list) {
-  const blob = await Clips.get(s.id); if (!blob) return toast(_('This video isn’t on this device.', '這台裝置上沒有這次的錄影。'));
+async function play(s, list, done) {
+  const from = s, blob = await Clips.get(s.id); if (!blob) return toast(_('This video isn’t on this device.', '這台裝置上沒有這次的錄影。'));
   const d = $('#player'), url = URL.createObjectURL(blob); let k = 0, slow = false, live = true;
-  d.innerHTML = `<div class="pv"><video playsinline muted></video><canvas></canvas></div><p id="v5" style="padding:12px 16px 6px"></p><div class="ctl"><button id="v1">${_('Previous', '上一球')}</button><button id="v2">${_('Next', '下一球')}</button><button id="v3">${_('Slow motion', '慢動作')}</button><button id="v4">${_('Close', '關閉')}</button></div>`;
+  d.innerHTML = `<div class="pv"><video playsinline muted></video><canvas></canvas></div><p id="v5" style="padding:12px 16px 6px"></p><div class="ctl"><button id="v1">${_('Previous', '上一球')}</button><button id="v2">${_('Next', '下一球')}</button><button id="v3">${_('Slow motion', '慢動作')}</button>${done && Flag.can(s) ? `<button id="v6">${_('Wrong call', '這球判錯')}</button>` : ''}<button id="v4">${_('Close', '關閉')}</button></div>`;
   const v = $('video', d), cv = $('canvas', d); v.src = url; d.showModal();
   await new Promise(r => { v.onloadedmetadata = r; v.onerror = r; });
   if (v.error) { d.close(); return toast(_('This video can’t be played.', '這段錄影無法播放。')); }
@@ -321,7 +326,7 @@ async function play(s, list) {
     if (q.l && s.view) { const a = s.view.a, W = w / hh > a ? hh * a : w, H = W / a; drawTrail(c, Film.trail(s.view, q, shownT ?? v.currentTime, (w - W) / 2, (hh - H) / 2, W, H)); }
     if (t > 260 && !v.seeking) k < list.length - 1 ? go(k + 1) : v.pause();
   };
-  $('#v1').onclick = () => go(k - 1); $('#v2').onclick = () => go(k + 1); $('#v3').onclick = e => { slow = !slow; e.target.textContent = slow ? _('Normal speed', '正常速度') : _('Slow motion', '慢動作'); go(k); }; $('#v4').onclick = () => d.close();
+  $('#v1').onclick = () => go(k - 1); $('#v2').onclick = () => go(k + 1); $('#v3').onclick = e => { slow = !slow; e.target.textContent = slow ? _('Normal speed', '正常速度') : _('Slow motion', '慢動作'); go(k); }; $('#v4').onclick = () => d.close(); if ($('#v6')) $('#v6').onclick = () => { const i = list[k]; d.close(); Flag.ask(from.base || from, from.shots[i], done, () => editShot(from, i, done, false, true)); };
   d.onclose = () => { live = false; v.pause(); v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); d.innerHTML = ''; }; go(0); paint();
 }
 
