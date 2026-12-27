@@ -420,7 +420,7 @@ const Live = (() => {
     if (L.spot) [s.x, s.y] = L.spot; add(s);
   }
   function add(s) { L.s.shots.push(s); L.undo.push(() => L.s.shots.splice(L.s.shots.indexOf(s), 1)); beep(s.m); keep(); }
-  function flip() { const s = L.s.shots.at(-1); if (!s) return; s.m ^= 1; s.c = 1; L.trailM = s.m; L.undo.push(() => { s.m ^= 1; }); beep(s.m); keep(); }
+  function flip() { const s = L.s.shots.at(-1); if (!s) return; const old = Flag.snap(s); s.m ^= 1; s.c = 1; Flag.note(s, old); L.trailM = s.m; L.undo.push(() => { const o = Flag.snap(s); s.m ^= 1; s.c = old.c; Flag.note(s, o); }); beep(s.m); keep(); }
   function undo() { L.undo.pop()?.(); keep(); }
   function keep(quiet) { Coach.sync(L); L.s.secs = Math.round(L.secs); if (L.src !== 'demo' && worth(L.s)) Store.save(L.s); else if (L.src !== 'demo' && !L.s.rec && Store.all[L.s.id]) Store.remove(L.s.id); if (quiet !== true) scoreUI(); }
   function scoreUI() {
