@@ -269,7 +269,8 @@ async function playFinale(d) {
 function saveVideo(s, f, set) { // set：從哪個合集按進來的 [名稱, 第幾球]
   const d = $('#dlg'), sh = s.shots, can = Film.ok(), path = q => !!s.view && !!q.l, len = w => Film.pieces(s, w, s.secs || Infinity).reduce((x, q) => x + q[1] - q[0], 0), piled = can ? Stack.pick(s).length : 0;
   const K = { full: [_('Full video', '整段影片'), null], all: [_('Every shot', '每一球'), () => true], in: [_('Makes only', '只有進的'), q => q.m], out: [_('Misses only', '只有沒進的'), q => !q.m], pile: [_('Makes in one picture', '進球疊在一起'), q => q.m] };
-  const more = streaks(s), same = l => ['all', 'in', 'out'].find(i => sh.map((q, j) => K[i][1](q) ? j : -1).filter(j => j >= 0).join() === l.join()); if (set && !more.some(l => l[0] === set[0]) && (sh.length < 2 || !same(set[1]))) more.unshift(set); more.forEach(([n, l], i) => { const S = new Set(l.map(j => sh[j])); K['set' + i] = [n, q => S.has(q)]; }); // 回放裡看得到的合集都能存
+  const more = streaks(s), same = l => ['all', 'in', 'out'].find(i => sh.map((q, j) => K[i][1](q) ? j : -1).filter(j => j >= 0).join() === l.join()); if (set && !more.some(l => l[0] === set[0]) && (sh.length < 2 || !same(set[1]))) more.unshift(set); more.forEach(([n, l], i) => { const S = new Set(l.map(j => sh[j])); K['set' + i] = [n, q => S.has(q)]; }); const pile = K.pile; delete K.pile; K.pile = pile; // 疊在一起那格最寬，放最後
+  // 回放裡看得到的合集都能存
   const N = k => k === 'pile' ? piled : sh.filter(K[k][1]).length, off = k => k !== 'full' && (!can || N(k) < (k === 'pile' ? 2 : 1)), from = set && (Object.keys(K).find(i => K[i][0] === set[0]) || same(set[1]));
   const was = Store.cfg.save || {}, o = { line: was.line ? 1 : 0, slow: was.slow ? 1 : 0, fx: ['fire', 'bolt'].includes(was.fx) ? was.fx : '', tall: was.tall ? 1 : 0 }; let k = from && !off(from) ? from : K[was.k] && !/^set/.test(was.k) && !off(was.k) ? was.k : 'full', url = null, job = null;
   const free = () => { if (url) URL.revokeObjectURL(url); url = null; }; d.onclose = () => { d.onclose = null; if (job) job.stop = true; job = null; free(); d.innerHTML = ''; };
@@ -295,7 +296,7 @@ function saveVideo(s, f, set) { // set：從哪個合集按進來的 [名稱, �
       if (job !== me) return; job = null; console.warn('film', e); pick(); toast(_('The video couldn’t be made. Keep the page open and try again, or save the full video without effects.', '影片沒有做成。請停在這個畫面再試一次，或先存沒有效果的整段影片。'));
     } finally { wake(); }
   };
-  pick(); d.showModal(); d.scrollTop = 0; if (can) Film.load().catch(() => {});
+  pick(); d.showModal(); d.focus(); d.scrollTop = 0; if (can) Film.load().catch(() => {});
 }
 // 製作中的畫面，回傳更新進度的函數
 function working(d, title, cancel) {
@@ -400,4 +401,14 @@ const tip = $('#tip'), showTip = e => { const t = e.target.closest?.('[data-tip]
 addEventListener('pointermove', showTip); addEventListener('pointerdown', showTip); addEventListener('scroll', () => tip.hidden = true, { passive: true });
 route(); if (self.claude?.use) Store.sync();
 else { navigator.storage?.persist?.().catch(() => {}); if (location.protocol === 'https:' || location.hostname === 'localhost') navigator.serviceWorker?.register('sw.js').catch(e => console.warn('sw', e)); }
+}
+
+// 網頁一直開著的話，更新後還是舊的。回到畫面時看一下有沒有新版，有就請使用者點一下更新；拍攝中不打擾
+if (!self.claude && /^http/.test(location.protocol)) {
+  let mine = null, last = 0; const tag = () => fetch('app.js', { method: 'HEAD', cache: 'no-store' }).then(r => r.ok ? r.headers.get('etag') || r.headers.get('last-modified') : null).catch(() => null);
+  const look = async () => {
+    if (document.hidden || Date.now() - last < 60000) return; last = Date.now(); const now = await tag(); mine ??= now; if (!now || now === mine || $('#fresh') || !$('#live').hidden) return;
+    const b = document.createElement('button'); b.id = 'fresh'; b.textContent = _('New version. Tap to update', '有新版本，點這裡更新'); b.onclick = () => $('#live').hidden ? location.reload() : b.remove(); document.body.append(b);
+  };
+  look(); document.addEventListener('visibilitychange', look); setInterval(look, 180000);
 }
