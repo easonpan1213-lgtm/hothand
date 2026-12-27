@@ -176,6 +176,7 @@ const views = {
     <section id="cl" class="sec" hidden><h2>${_('Replays', '回放')}</h2><div class="clips"></div></section>
     <section id="vd" class="sec" hidden><h2>${_('Video', '影片')}</h2><p class="mut" id="vT" style="margin-bottom:12px"></p><div class="acts" style="margin:0"><button class="pri" id="vS">${_('Save or send video', '儲存或傳送影片')}</button><button id="vC" hidden>${_('Delete empty parts', '刪空白片段')}</button><button id="vA">${_('Analyse again', '重新分析')}</button></div></section>
     ${tiles.length ? `<section class="sec"><h2>${_('Shooting form, average', '投籃姿勢（平均）')}</h2><div class="tiles">${tiles.map(t => `<div>${t[0]}<b class="num">${t[1]}<small> ${t[2]}</small></b>${t[3]}</div>`).join('')}</div><p class="mut sm" style="margin-top:14px">${s.duo ? _('Estimated from video, so compare against yourself.', '從影片推估，適合跟自己比較。') : _('Estimated from one camera, so compare against yourself. Knee and elbow are the least exact.', '從單一鏡頭推估，適合跟自己比較。屈膝和手肘的誤差最大。')}</p></section>` : ''}
+    ${demo || G ? '' : Form.brief(sh, (s.base || s).id)}
     <div class="two">${R.length ? `<section class="sec"><h2>${_('Release time, average ', '出手時間，平均 ')}${mean(R.map(r => r.v)).toFixed(2)}${_(' s', ' 秒')}</h2>${barsSVG(R, { unit: _(' s', ' 秒'), fix: 2 })}<p class="mut sm">${_('Seconds from the ball’s lowest point to release, by shot number.', '從球在最低點舉起到離手的秒數。橫軸是第幾球。')}</p></section>` : ''}
     ${arcsSVG(sh) ? `<section class="sec"><h2>${_('Ball paths', '投籃軌跡')}</h2>${arcsSVG(sh)}<div class="key"><span><i style="background:#ff2b2b"></i>${_('Make, solid', '命中（實線）')}</span><span><i style="background:#ff9a9a"></i>${_('Miss, dashed', '沒進（虛線）')}</span></div></section>` : ''}</div>
     <section id="flg" class="sec" hidden></section>
@@ -370,7 +371,7 @@ self.route = function route() {
   const k = location.hash.slice(1) || 'home', y = scrollY, v = views[k] && k !== 'sess' ? k : null; document.documentElement.lang = _('en', 'zh-Hant');
   $('#nav').innerHTML = [['home', _('Home', '首頁')], ['log', _('Workouts', '紀錄')], 0, ['progress', _('Progress', '進步')], ['me', _('Me', '我的')]].map(q => q ? `<a href="#${q[0]}" ${(v || (Who.find(k) || Form.get(k) ? 'log' : '')) === q[0] ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24">${I[q[0]]}</svg><span>${q[1]}</span></a>` : `<button id="nb"><i></i><span>${_('Start', '開始')}</span></button>`).join(''); $('#nb').onclick = start;
   if (k === 'demo' && Live.demoSession) views.sess(Live.demoSession, true); else if (Who.find(k)) views.sess(Who.find(k)); else if (Form.get(k)) Form.views.one(V, U, Form.get(k)); else views[v || 'home']();
-  scrollTo(0, shown === k ? y : 0); shown = k;
+  scrollTo(0, shown === k ? y : 0); shown = k; Fill.kick();
 };
 const route = self.route;
 addEventListener('hashchange', route);

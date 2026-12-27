@@ -59,6 +59,13 @@ const Form = (() => {
     if (Math.max(Math.abs(b[0]), Math.abs(b[1])) >= R) return null; const sub = (l, r) => l + r - 2 * v > .02 ? Math.max(-.5, Math.min(.5, (l - r) / (2 * (l + r - 2 * v)))) : 0, l = at(b[0] - 1, b[1]), r = at(b[0] + 1, b[1]), u = at(b[0], b[1] - 1), d = at(b[0], b[1] + 1);
     if (v > 9 || Math.min(l + r, u + d) / 2 - v < .25) return null; return [(b[0] + sub(l, r)) * A.k, (b[1] + sub(u, d)) * A.k]; // 背景沒有紋路也分不出來
   }
+  // 做一張背景小圖：長邊 160 格的灰階
+  let small = null; function tiny(draw, W, H, t) {
+    const k = Math.max(W, H) / 160, w = Math.max(1, Math.round(W / k)), h = Math.max(1, Math.round(H / k)); if (!small || small.canvas.width !== w || small.canvas.height !== h) small = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
+    small.save(); small.scale(1 / k, 1 / k); draw(small); small.restore(); const p = small.getImageData(0, 0, w, h).data, d = new Uint8Array(w * h); for (let i = 0; i < d.length; i++) d[i] = (p[i * 4] * 77 + p[i * 4 + 1] * 150 + p[i * 4 + 2] * 29) >> 8; return { t, w, h, d, k };
+  }
+  // 把人的範圍標出來，比對背景時跳過
+  const mask = (cams, tr) => cams.filter(c => c.t > tr[0].t - .1 && c.t < tr.at(-1).t + .1).map(c => { const { b } = tr.reduce((a, f) => Math.abs(f.t - c.t) < Math.abs(a.t - c.t) ? f : a), z = c.k; return { ...c, m: [(b.x + b.s * .15) / z, b.y / z, (b.x + b.s * .85) / z, (b.y + b.s) / z] }; });
   // 起跳、落地和落點。cams：背景小圖 { t, w, h, d, m 人的範圍, k 一小格是幾個像素 }
   function feet(f, t0, cams, view) {
     const ok = f.filter(q => seen(q.p, 15, 16) > .2 && q.p[0][2] > .15); if (ok.length < 12) return {}; const tall = ok.map(({ p }) => (p[15][1] + p[16][1]) / 2 - p[0][1]).sort((a, b) => a - b), cm = tall[Math.floor(tall.length * .9)] / 150, o = { cm }; // 站直時鼻子到腳踝約 150 公分（以身高 175 估）
@@ -120,13 +127,7 @@ const Form = (() => {
       if (src) { c.save(); c.scale(SZ / b.s, SZ / b.s); c.translate(-b.x, -b.y); Engine.paint(c, src.f, src.r, ...dim()); c.restore(); } else c.drawImage(el, b.x, b.y, b.s, b.s, 0, 0, SZ, SZ); return cv;
     };
     // 背景小圖：一秒約 12 張，用來看鏡頭有沒有動
-    let tiny = null; function snap(t, src) {
-      const C = K.cams; if (C.length && t - C.at(-1).t < .075 && t >= C.at(-1).t) return; const [W, H] = dim(), k = Math.max(W, H) / 160, w = Math.round(W / k), h = Math.round(H / k); if (!w || !h) return;
-      if (!tiny || tiny.canvas.width !== w || tiny.canvas.height !== h) tiny = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
-      if (src) { tiny.save(); tiny.scale(1 / k, 1 / k); Engine.paint(tiny, src.f, src.r, W, H); tiny.restore(); } else tiny.drawImage(el, 0, 0, w, h);
-      const p = tiny.getImageData(0, 0, w, h).data, d = new Uint8Array(w * h); for (let i = 0; i < d.length; i++) d[i] = (p[i * 4] * 77 + p[i * 4 + 1] * 150 + p[i * 4 + 2] * 29) >> 8; C.push({ t, w, h, d, k }); while (C[0].t < t - 6) C.shift();
-    }
-    const cams = tr => K.cams.filter(c => c.t > tr[0].t - .1 && c.t < tr.at(-1).t + .1).map(c => { const { b } = tr.reduce((a, f) => Math.abs(f.t - c.t) < Math.abs(a.t - c.t) ? f : a), z = c.k; return { ...c, m: [(b.x + b.s * .15) / z, b.y / z, (b.x + b.s * .85) / z, (b.y + b.s) / z] }; });
+    const snap = (t, src) => { const C = K.cams; if (C.length && t - C.at(-1).t < .075 && t >= C.at(-1).t) return; const [W, H] = dim(); if (!W) return; C.push(tiny(c => src ? Engine.paint(c, src.f, src.r, W, H) : c.drawImage(el, 0, 0, W, H), W, H, t)); while (C[0].t < t - 6) C.shift(); };
     // 還沒找到人：整個畫面分幾塊各看一次，挑最大的那個
     async function look(pt, src) {
       if (probe || !Pose.ready) return; probe = 1; const [w, h] = dim(), m = Math.min(w, h), n = Math.max(1, Math.ceil((Math.max(w, h) / m - 1) / .4) + 1), wins = [];
@@ -176,7 +177,7 @@ const Form = (() => {
       if (!end && !(last > t + 1.55 || down && last > t + .8)) return; if (!end && !file && now < t + 5 && F.some(q => q.cv && q.t > a && q.t < (down && !file ? Math.min(b, down.t + .3) : b))) return; // 漏掉的還沒補完
       // 補完後的格子比較密，再看一次出手在哪一格
       const fine = detect(tr.filter(q => q.t > t - 1.6 && q.t < t + .8), K.right).reduce((z, q) => Math.abs(q.t - t) < Math.abs(z - t) ? q.t : z, t + .35), t0 = Math.abs(fine - t) < .3 ? fine : t;
-      K.done = t0; K.hit = K.fill = null; const use = tr.filter(q => q.t > t0 - 1.5 && q.t < t0 + 1.6), m = analyse(use, t0, K.right, cams(use)); if (m) shot(t0, use, m);
+      K.done = t0; K.hit = K.fill = null; const use = tr.filter(q => q.t > t0 - 1.5 && q.t < t0 + 1.6), m = analyse(use, t0, K.right, mask(K.cams, use)); if (m) shot(t0, use, m);
       if (end) check(true);
     }
     Object.defineProperty(K, 'wait', { get: () => K.frames.filter(f => f.cv).length });
@@ -196,7 +197,7 @@ const Form = (() => {
   const NUM = ['t', 'n', 'r', 'k', 'e', 'x', 'l', 's', 'h', 'j', 'u', 'w', 'df', 'ds', 'dip', 'set'], num = v => typeof v === 'number' && isFinite(v);
   const clean = s => {
     if (!s || typeof s.id !== 'string' || !/^f[\w-]{1,40}$/.test(s.id) || !num(s.start) || !Array.isArray(s.shots)) return null;
-    return { id: s.id, start: s.start, up: num(s.up) ? s.up : s.start, secs: num(s.secs) ? s.secs : 0, right: s.right ? 1 : 0, name: typeof s.name === 'string' ? s.name.slice(0, 30) : '', asp: num(s.asp) && s.asp > .2 && s.asp < 5 ? s.asp : 16 / 9, src: s.src === 'file' ? 'file' : 'camera', ...(num(s.dt) ? { dt: s.dt } : {}), ...(s.duo ? { duo: 1 } : {}),
+    return { id: s.id, start: s.start, up: num(s.up) ? s.up : s.start, secs: num(s.secs) ? s.secs : 0, right: s.right ? 1 : 0, name: typeof s.name === 'string' ? s.name.slice(0, 30) : '', asp: num(s.asp) && s.asp > .2 && s.asp < 5 ? s.asp : 16 / 9, src: s.src === 'file' ? 'file' : 'camera', ...(num(s.dt) ? { dt: s.dt } : {}), ...(s.duo ? { duo: 1 } : {}), ...(s.six ? { six: 1 } : {}),
       shots: s.shots.slice(0, 2000).filter(q => q && num(q.t)).map(q => { const o = {}; for (const k of NUM) if (num(q[k])) o[k] = q[k]; if (q.side) o.side = 1; if (q.face) o.face = 1; if (q.m === 0 || q.m === 1) o.m = q.m; return o; }) };
   };
   const restore = a => { let n = 0; for (const s of (Array.isArray(a) ? a : []).map(clean)) if (s && (!all[s.id] || s.up > all[s.id].up)) { all[s.id] = s; n++; } if (n && !put()) throw new Error('full'); return n; };
@@ -264,7 +265,7 @@ const Form = (() => {
   const say = t => { const m = E('#msg'); if (m) { m.hidden = !t; m.textContent = t || ''; } };
   async function open(src, file, old) {
     if (A || Live.on) return; const right = old ? !!old.right : handOf(); let ms = null;
-    const a = A = { src, s: old ? { ...old, shots: [] } : { id: uid('f'), start: Date.now(), secs: 0, right: right ? 1 : 0, name: Store.cfg.fname || '', src, shots: [] }, old, face: 'environment', n: 0, ok: 0, puts: [] };
+    const a = A = { src, s: old ? { ...old, six: 1, shots: [] } : { id: uid('f'), start: Date.now(), secs: 0, right: right ? 1 : 0, name: Store.cfg.fname || '', src, six: 1, shots: [] }, old, face: 'environment', n: 0, ok: 0, puts: [] };
     const el = E('#live'); el.hidden = false; el.className = 'fm'; document.body.style.overflow = 'hidden';
     el.innerHTML = `<div class="bar1"><span id="clock" class="num">0:00</span><button id="fFlip" ${src === 'file' ? 'hidden' : ''}>${_('Flip camera', '切換前後鏡頭')}</button><button id="fX">${_('Close', '關閉')}</button></div><div id="stage"><video id="vid" playsinline muted></video><canvas id="ov"></canvas><p id="msg" hidden></p></div>
     <div id="side"><div id="fReady"><h2>${src === 'file' ? _('Checking your video', '分析影片中') : _('Set the phone at your side', '把手機放在你的側面')}</h2><ul class="can" id="fCan"></ul>${src === 'file' ? '' : `<button class="pri" id="fGo">${_('Start', '開始')}</button>`}</div><div id="fRun" hidden><div id="score"><b class="num" id="fN">0</b><span class="mut">${_('shots', '球')}</span></div><div id="fLast" class="mut">${_('Just shoot. Each shot is found automatically.', '直接投就好，每一球會自動抓出來。')}</div></div><div class="ctl"><button id="bEnd" hidden>${_('Finish', '結束')}</button></div></div>`;
@@ -349,7 +350,7 @@ const Form = (() => {
   const side = (() => {
     let S = null; // { s, rec, ids }
     return {
-      begin(L) { if (S || !L.ms) return; const s = { id: uid('f'), start: Date.now(), secs: 0, right: 1, name: '', src: 'camera', duo: 1, shots: [] }; S = { s, rec: record(L.ms, s.id), ids: new Map(), n: 0 }; S.t0 = S.rec?.t ?? performance.now() / 1000; const v = L.el, c = document.createElement('canvas'); c.width = 344; c.height = Math.round(344 * v.videoHeight / v.videoWidth) || 194; c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); Clips.thumb(s.id, c.toDataURL('image/jpeg', .7)).catch(() => {}); },
+      begin(L) { if (S || !L.ms) return; const s = { id: uid('f'), start: Date.now(), secs: 0, right: 1, name: '', src: 'camera', duo: 1, six: 1, shots: [] }; S = { s, rec: record(L.ms, s.id), ids: new Map(), n: 0 }; S.t0 = S.rec?.t ?? performance.now() / 1000; const v = L.el, c = document.createElement('canvas'); c.width = 344; c.height = Math.round(344 * v.videoHeight / v.videoWidth) || 194; c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); Clips.thumb(s.id, c.toDataURL('image/jpeg', .7)).catch(() => {}); },
       shot(L, m, tr) {
         if (!S || tr.length < 8) return; const right = m.hand !== 'l', v = L.el, d = detect(tr, right).find(q => Math.abs(q.t - m.t0) < .35), t = d?.t ?? m.t0, o = analyse(tr, t, right); if (!o || t < S.t0) return;
         const n = S.n++, q = { t: +(t - S.t0).toFixed(3), n, ...o }; if (S.ids.has(m.id)) q.m = S.ids.get(m.id); else if (m.m === 0 || m.m === 1) q.m = m.m; S.ids.set(m.id, q); Object.assign(S.s, { right: right ? 1 : 0, asp: +(v.videoWidth / v.videoHeight).toFixed(4) }); S.s.shots.push(q); S.s.secs = Math.round(performance.now() / 1000 - S.t0);
@@ -397,6 +398,12 @@ const Form = (() => {
       E('#fs').hidden = E('#fa').hidden = false; E('#fs').onclick = () => U.sendFile(f); E('#fa').onclick = () => open('file', f, s); if (E('#fv0')) E('#fv0').src = URL.createObjectURL(b);
     },
   };
+  // 一般練習頁用的：從影片補算出來的動作
+  function brief(shots, id) {
+    const a = shots.map(q => q.fm).filter(f => f && Object.keys(f).length), run = Fill.note(id); if (a.length < 2) return run ? `<section class="sec"><h2>${_('Shooting motion', '投籃動作')}</h2><p class="mut" id="fill" data-id="${h(id)}">${run}</p></section>` : '';
+    const C = steady({ shots: a }), cs = [...C.values()].map(z => z.v), rows = ITEMS().filter(i => /^(h|l|s|u|df|ds|w)$/.test(i.k)).map(i => ({ i, v: a.map(f => f[i.k]).filter(v => v != null) })).filter(r => r.v.length > 1);
+    return `<section class="sec"><h2>${_('Shooting motion', '投籃動作')}</h2><p class="mut" id="fill" data-id="${h(id)}">${run}</p>${cs.length ? `<div class="same"><b class="num">${Math.round(avg(cs))}</b><div><h2>${_('Consistency', '動作一致度')}</h2><p class="mut">${_('Out of 100. How closely each shot matches your own usual motion this session. It says nothing about whether the motion is right.', '滿分 100。每一球和你這次平常的動作有多像，不是在評動作好不好。')}</p></div></div>` : ''}<div class="tiles" style="margin-top:14px">${rows.map(({ i, v }) => `<div>${i.name}<b class="num">${show(i, avg(v))}<small> ${i.un.trim()} ±${sd(v).toFixed(i.fix || 0)}</small></b>${i.tip}</div>`).join('')}</div><p class="mut sm" style="margin-top:14px">${_(`Measured from the video on ${a.length} of ${shots.length} shots. The rest weren’t clear enough. A dedicated form check, filmed closer, is more exact.`, `從影片量到 ${shots.length} 球中的 ${a.length} 球，其他的看不清楚就留白。用「檢查動作」近一點拍會更準。`)}</p></section>`;
+  }
   const row = (s, U) => `<a class="row" href="#${h(s.id)}"><div><p><b>${s.name ? h(s.name) : _('Form check', '動作檢查')}</b></p><small class="mut">${h([U.when(s.start), U.dur(s.secs), s.duo && _('Two phones', '雙裝置')].filter(Boolean).join(' · '))}</small></div><div><span class="num">${s.shots.length}</span><small class="mut" style="text-align:right">${_('shots', '球')}</small></div></a>`;
 
   // ================= 回放和比較 =================
@@ -454,5 +461,5 @@ const Form = (() => {
     d.onclose = () => { d.onclose = null; live = false; cur?.forEach(p => p.off()); URL.revokeObjectURL(url); d.innerHTML = ''; route(); }; d.showModal(); d.scrollTop = 0; load(i, null);
   }
 
-  return { detect, analyse, steady, tracker, around, side, views, list, get: id => all[id], all, clean, restore, get on() { return !!A; } };
+  return { detect, analyse, steady, leave, tiny, mask, tracks, brief, keep: put, tracker, around, side, views, list, get: id => all[id], all, clean, restore, get on() { return !!A; } };
 })();
