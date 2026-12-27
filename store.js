@@ -50,6 +50,7 @@ const Store = (() => {
       if (!have.has(q.id)) S.cfg.players.push(q); else if (first) Object.assign(S.cfg.players.find(z => z.id === q.id), q);
     }
     for (const c of list(d.cfg?.custom)) if (typeof c === 'string' && c.trim() && !S.cfg.custom.includes(c.slice(0, 24))) S.cfg.custom.push(c.slice(0, 24));
+    for (const p of list(d.cfg?.plans).slice(0, 50).map(Coach.cleanPlan)) if (p && !S.cfg.plans?.some(q => q.id === p.id)) (S.cfg.plans ||= []).push(p); // 自編課表
     if (first && d.cfg) { if (COURTS[d.cfg.court]) S.cfg.court = d.cfg.court; if (d.cfg.lang === 'zh' || d.cfg.lang === 'en') S.cfg.lang = d.cfg.lang; S.cfg.net = d.cfg.net !== false; }
     if (!put('sessions', S.all)) throw new Error('full'); n += Form.restore(d.forms); local(); S.saveCfg(); return n;
   };

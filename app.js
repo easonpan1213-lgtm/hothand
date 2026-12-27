@@ -103,6 +103,8 @@ const views = {
 
   plans() { Coach.page(V, U, 'plan'); },
 
+  myplan() { Coach.editor(V, U); },
+
   card() { Card.page(V, U); },
 
   log() {
