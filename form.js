@@ -28,28 +28,74 @@ const Form = (() => {
         low = null; // 手放下來之前不算第二次
       }
     });
-    return out.sort((p, q) => p.t - q.t);
+    return out.map(q => ({ t: leave(tr, q.t) })).sort((p, q) => p.t - q.t);
+  }
+
+  // 離手的時間：手腕往上越過肩膀半個身長之後約 0.05 秒（拿 14 球逐格看過，差在 0.04 秒內）
+  function leave(tr, t0) {
+    const f = smooth(tr.filter(q => Math.abs(q.t - t0) < .5)); if (f.length < 8) return t0; const T = mid(f.map(q => torso(q.p))) || 1, u = f.map(({ p }) => ((p[5][1] + p[6][1]) / 2 - Math.min(p[9][1], p[10][1])) / T); let best = null;
+    for (let i = 1; i < f.length; i++) if (u[i - 1] < .5 && u[i] >= .5 && f[i].t - f[i - 1].t < .15 && u.some((v, j) => v < .1 && j < i && f[i].t - f[j].t < .24)) { const t = f[i - 1].t + (f[i].t - f[i - 1].t) * (.5 - u[i - 1]) / (u[i] - u[i - 1]) + .06; if (Math.abs(t - t0) < .3 && (best == null || Math.abs(t - t0) < Math.abs(best - t0))) best = t; }
+    return best ?? t0;
   }
 
   // ================= 量動作 =================
-  // 屈膝、出手前手肘、出手時間和雙裝置用同一套算法；其他幾項只有側面才量
-  function analyse(tr, t0, right) {
-    const f = tr.filter(q => q.t > t0 - 1.5 && q.t < t0 + 1.6); if (f.filter(q => q.t <= t0 + .05).length < 5) return null;
+  // 骨架每一格都會抖：先丟掉跟前後對不上的，再用前後幾格加權平均。動作的快慢不會被抹平，因為是照直線斜率去補
+  function smooth(tr) {
+    return tr.map((f, i) => {
+      let a = i, b = i; while (a > 0 && f.t - tr[a - 1].t < .09) a--; while (b + 1 < tr.length && tr[b + 1].t - f.t < .09) b++; if (b - a < 3) return f;
+      return { ...f, p: f.p.map((q, k) => {
+        const w = []; for (let j = a; j <= b; j++) w.push([tr[j].t - f.t, ...tr[j].p[k]]); const mx = mid(w.map(z => z[1])), my = mid(w.map(z => z[2])), dv = mid(w.map(z => Math.hypot(z[1] - mx, z[2] - my))) * 3.5 + 2;
+        let s = 0, st = 0, tt = 0, x = 0, y = 0, xt = 0, yt = 0; for (const [d, X, Y, c] of w) { const g = (.02 + c * c) * Math.exp(-d * d / .0032) * (Math.hypot(X - mx, Y - my) > dv ? .05 : 1); s += g; st += g * d; tt += g * d * d; x += g * X; y += g * Y; xt += g * X * d; yt += g * Y * d; }
+        const D = s * tt - st * st; return D > 1e-9 * s ? [(x * tt - xt * st) / D, (y * tt - yt * st) / D, q[2]] : q;
+      }) };
+    });
+  }
+  // 鏡頭有沒有動：拿兩個時間的背景小圖（挖掉人）比對，回傳畫面移了多少像素。對不起來就回傳 null
+  function shift(A, B) {
+    if (A === B) return [0, 0]; const { w, h } = A, R = 14, out = (m, x, y) => !m || x < m[0] || x > m[2] || y < m[1] || y > m[3], pts = []; for (let y = R; y < h - R; y += 2) for (let x = R; x < w - R; x += 2) if (out(A.m, x, y) && out(B.m, x, y)) pts.push([x, y]); if (pts.length < 250) return null;
+    const memo = new Map(), at = (dx, dy, thin = 1) => { const key = dx * 100 + dy + thin * 1e5; if (memo.has(key)) return memo.get(key); let n = 0, s = 0, g = 0; for (let i = 0; i < pts.length; i += thin) { const [x, y] = pts[i]; g += B.d[(y + dy) * w + x + dx] - A.d[y * w + x]; n++; } g /= n; for (let i = 0; i < pts.length; i += thin) { const [x, y] = pts[i]; s += Math.min(40, Math.abs(B.d[(y + dy) * w + x + dx] - A.d[y * w + x] - g)); } memo.set(key, s / n); return s / n; };
+    let b = [0, 0], v = at(0, 0, 4); for (let dy = -R; dy <= R; dy += 2) for (let dx = -R; dx <= R; dx += 2) { const s = at(dx, dy, 4); if (s < v) { v = s; b = [dx, dy]; } }
+    v = at(...b); for (let go = true; go;) { go = false; for (const [x, y] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) { const q = [b[0] + x, b[1] + y]; if (Math.max(Math.abs(q[0]), Math.abs(q[1])) > R) continue; const s = at(...q); if (s < v) { v = s; b = q; go = true; } } }
+    if (Math.max(Math.abs(b[0]), Math.abs(b[1])) >= R) return null; const sub = (l, r) => l + r - 2 * v > .02 ? Math.max(-.5, Math.min(.5, (l - r) / (2 * (l + r - 2 * v)))) : 0, l = at(b[0] - 1, b[1]), r = at(b[0] + 1, b[1]), u = at(b[0], b[1] - 1), d = at(b[0], b[1] + 1);
+    if (v > 9 || Math.min(l + r, u + d) / 2 - v < .25) return null; return [(b[0] + sub(l, r)) * A.k, (b[1] + sub(u, d)) * A.k]; // 背景沒有紋路也分不出來
+  }
+  // 起跳、落地和落點。cams：背景小圖 { t, w, h, d, m 人的範圍, k 一小格是幾個像素 }
+  function feet(f, t0, cams, view) {
+    const ok = f.filter(q => seen(q.p, 15, 16) > .2 && q.p[0][2] > .15); if (ok.length < 12) return {}; const tall = ok.map(({ p }) => (p[15][1] + p[16][1]) / 2 - p[0][1]).sort((a, b) => a - b), cm = tall[Math.floor(tall.length * .9)] / 150, o = { cm }; // 站直時鼻子到腳踝約 150 公分（以身高 175 估）
+    const near = t => cams?.length ? cams.reduce((b, c) => Math.abs(c.t - t) < Math.abs(b.t - t) ? c : b) : null, ref = near(t0), memo = new Map(), cam = t => { if (!ref) return [0, 0]; const c = near(t); if (Math.abs(c.t - t) > .12) return null; if (!memo.has(c)) memo.set(c, shift(ref, c)); return memo.get(c); };
+    const G = []; for (const q of ok) if (Math.abs(q.t - t0) < .75) { const c = cam(q.t); if (c) G.push({ t: q.t, y: (q.p[15][1] + q.p[16][1]) / 2 - c[1], x: (q.p[15][0] + q.p[16][0]) / 2 - c[0], w: q.p[16][0] - q.p[15][0], sh: q.p[6][0] - q.p[5][0] }); } if (G.length < 12) return o;
+    // 腳踝離地的高度。起跳前腳跟先抬、落地時腳尖先著地，所以門檻抓在腳跟抬起的高度
+    const peak = G.filter(q => q.t > t0 - .25 && q.t < t0 + .4).reduce((a, b) => b.y < a.y ? b : a, G[0]), base = (a, b) => { const y = G.filter(q => q.t > a && q.t < b).map(q => q.y).sort((x, z) => x - z); return y.length > 2 ? y[Math.floor(y.length * .6)] : null; }, g0 = base(peak.t - .55, peak.t - .22), g1 = base(peak.t + .22, peak.t + .55); if (g0 == null || g1 == null) return o;
+    const H0 = (g0 - peak.y) / cm, H1 = (g1 - peak.y) / cm; o.hop = [H0, H1]; if (Math.min(H0, H1) < LIFT * 1.6) return o; const pi = G.indexOf(peak); let i = pi, j = pi;
+    while (i > 0 && (g0 - G[i].y) / cm > LIFT) i--; while (j < G.length - 1 && (g1 - G[j].y) / cm > LIFT) j++; const cross = (a, b, g) => { const u = (g - a.y) / cm, v = (g - b.y) / cm; return Math.abs(v - u) < 1e-6 ? b.t : a.t + (b.t - a.t) * Math.max(0, Math.min(1, (LIFT - u) / (v - u))); };
+    if (i === pi || j === pi || G[i + 1].t - G[i].t > .1 || G[j].t - G[j - 1].t > .1) return o; o.up = cross(G[i], G[i + 1], g0) + .04; o.down = cross(G[j], G[j - 1], g1) + .04; if (o.down - o.up < .12 || o.down - o.up > .8) { delete o.up; delete o.down; return o; }
+    const still = (a, b) => { const s = G.filter(q => q.t > a && q.t < b); if (s.length < 3) return null; const x = s.map(q => q.x), m = mid(x); return mid(x.map(v => Math.abs(v - m))) < 3 * cm ? { x: m, w: mid(s.map(q => q.w)), sh: mid(s.map(q => q.sh)) } : null; }; // 腳還在踏步就不算
+    const A = still(o.up - .32, o.up - .12), B = still(o.down + .02, o.down + .18); if (A) o.stand = A; if (A && B && ref) o.drift = (B.x - A.x) / cm; return o;
+  }
+  const LIFT = 7;
+  // 籃框在畫面的哪一邊：投籃時手一直在身體前面。出手那一刻手在頭頂正上方，只看一格會看反，所以看前後半秒；看不出來就是 0
+  function facing(f, t0) {
+    const a = f.filter(q => Math.abs(q.t - t0) < .5 && seen(q.p, 5, 6) > .2).flatMap(({ p }) => [9, 10].filter(i => p[i][2] > .2).map(i => (p[i][0] - (p[5][0] + p[6][0]) / 2) / (torso(p) || 1))); if (a.length < 6) return 0; const m = mid(a); return Math.abs(m) > .15 ? Math.sign(m) : 0;
+  }
+  // 屈膝、出手前手肘、出手時間和雙裝置用同一套算法。看得出前後還是左右，要看鏡頭在側面還是正前、正後方
+  function analyse(raw, t0, right, cams) {
+    const f = smooth(raw.filter(q => q.t > t0 - 1.5 && q.t < t0 + 1.6)); if (f.filter(q => q.t <= t0 + .05).length < 5) return null;
     const body = f.filter(q => seen(q.p, 5, 6, 11, 12) > .25), T = mid(body.map(q => torso(q.p))) || 1, m = Duo.angles(f, t0, right, T * 3.4); if (!m) return null; const o = {}, arm = pickArm(f.filter(q => Math.abs(q.t - t0) < .35), right);
     // 轉身不夠側的時候，畫面上的角度不是真的角度，就不報手肘和身體傾斜
-    const side = body.length > 4 && mid(body.filter(q => q.t > t0 - 1.1 && q.t < t0 + .2).map(({ p }) => Math.abs(p[5][0] - p[6][0]) / torso(p))) < .38;
-    if (m.r) o.r = +m.r.toFixed(2); if (m.knee > 0) o.k = Math.round(m.knee); if (side) o.side = 1;
+    const turn = body.length > 4 ? mid(body.filter(q => q.t > t0 - 1.1 && q.t < t0 + .2).map(({ p }) => Math.abs(p[5][0] - p[6][0]) / torso(p))) : .5, side = turn < .38, face = turn > .58;
+    if (m.r) o.r = +m.r.toFixed(2); if (m.knee > 0 && m.knee < (m.side ? 130 : 100)) o.k = Math.round(m.knee); if (side) o.side = 1; if (face) o.face = 1;
     const W = f.map(q => [5, 6].map(i => q.p[i + 4]).sort((a, b) => a[1] - b[1])[0]), at = f.reduce((b, q, i) => Math.abs(q.t - t0) < Math.abs(f[b].t - t0) ? i : b, 0);
     // 手舉著多久：手腕掉到臉和肩膀中間以下就算放下
-    const end = f.findIndex((q, i) => q.t > t0 + .05 && W[i][1] > q.p[0][1] * .5 + (q.p[5][1] + q.p[6][1]) * .25); if (end > 0) o.h = +(f[end].t - t0).toFixed(2); else if (f.at(-1).t - t0 > .5) o.h = +Math.min(1.5, f.at(-1).t - t0).toFixed(2);
+    const low = f.map((q, i) => W[i][1] > q.p[0][1] * .5 + (q.p[5][1] + q.p[6][1]) * .25), end = f.findIndex((q, i) => { if (q.t <= t0 + .05 || !low[i]) return false; const n = low.filter((_, j) => j >= i && f[j].t < q.t + .2); return n.filter(Boolean).length > n.length * .75; }); if (end > 0) o.h = +(f[end].t - t0).toFixed(2); else if (f.at(-1).t - t0 > 1.4) o.h = +Math.min(1.5, f.at(-1).t - t0).toFixed(2);
     // 出手比跳到最高點早或晚：看髖部，不會被小腿往後勾影響
     const J = f.filter(q => Math.abs(q.t - t0) < .5 && seen(q.p, 11, 12) > .3).map(q => [q.t, (q.p[11][1] + q.p[12][1]) / 2]), foot = f.filter(q => seen(q.p, 15, 16) > .3).map(q => (q.p[15][1] + q.p[16][1]) / 2).sort((a, b) => a - b);
     if (J.length > 8 && foot.length > 8 && foot[Math.floor(foot.length * .8)] - foot[1] > .14 * T) { const y = J.map((q, i) => avg(J.slice(Math.max(0, i - 1), i + 2).map(z => z[1]))), i = y.indexOf(Math.min(...y)); if (i > 0 && i < y.length - 1) o.j = +(t0 - J[i][0]).toFixed(2); }
+    const near = f.filter(q => Math.abs(q.t - t0) < .07), F = feet(f, t0, cams, turn), dir = facing(f, t0), rt = Math.sign(mid(body.map(({ p }) => p[6][0] - p[5][0]))) || 1; // dir：籃框在畫面哪一邊；rt：投籃者的右手邊在畫面哪一邊
+    const tilt = near.filter(q => seen(q.p, 5, 6, 11, 12) > .25).map(({ p }) => Math.atan2((p[5][0] + p[6][0] - p[11][0] - p[12][0]) / 2, (p[11][1] + p[12][1] - p[5][1] - p[6][1]) / 2) * 180 / Math.PI), way = side ? dir : face ? rt : 0;
+    if (tilt.length && way) o[side ? 'l' : 's'] = Math.round(way * mid(tilt)); if (F.up != null) o.u = +(t0 - F.up).toFixed(2); if (F.drift != null && way) o[side ? 'df' : 'ds'] = Math.round(way * F.drift); if (F.stand && face) o.w = +(Math.abs(F.stand.w) / Math.abs(F.stand.sh)).toFixed(2);
     if (side) {
-      const near = f.filter(q => Math.abs(q.t - t0) < .07);
       const up = f.filter(q => q.t > t0 - .6 && q.t < t0 && q.p[arm[2]][1] < q.p[arm[0]][1] + .15 * T && seen(q.p, ...arm) > .15).map(q => angle(q.p, ...arm)), bend = Math.min(...up.map((v, i) => mid([up[i - 1] ?? v, v, up[i + 1] ?? v]))); if (up.length > 2 && bend > 45) o.e = Math.round(bend);
       const ext = f.filter(q => q.t > t0 - .04 && q.t < t0 + .22 && seen(q.p, ...arm) > .2).map(q => angle(q.p, ...arm)); if (ext.length > 1) o.x = Math.round(ext.sort((p, q) => q - p)[1]);
-      const lean = near.filter(q => seen(q.p, 5, 6, 11, 12) > .25).map(({ p }) => { const s = (p[5][0] + p[6][0]) / 2, dir = Math.sign(p[arm[2]][0] - s) || 1; return Math.atan2(dir * (s - (p[11][0] + p[12][0]) / 2), (p[11][1] + p[12][1] - p[5][1] - p[6][1]) / 2) * 180 / Math.PI; }); if (lean.length) o.l = Math.round(mid(lean));
     }
     // 幾個關鍵時刻，回放時可以直接跳過去
     const pre = f.slice(0, at + 1), legs = pre.filter(q => q.t > t0 - 1.1 && seen(q.p, 13, 14) > .2); if (legs.length) { const hip = legs.map(q => (q.p[11][1] + q.p[12][1]) / 2); o.dip = +(legs[hip.indexOf(Math.max(...hip))].t - t0).toFixed(2); }
@@ -66,13 +112,21 @@ const Form = (() => {
   }
   // file：每一格都要看，跟不上就讓影片等；現場則先看最新的一格，投完再把漏掉的補看
   function tracker({ el, file, right, shot, hold = () => {} }) {
-    const K = { box: null, last: null, frames: [], done: -9, size: 0, right }, pool = []; let busy = 0, probe = null, miss = 0, dead = false, scan = -9;
+    const K = { box: null, last: null, frames: [], done: -9, size: 0, right, cams: [] }, pool = []; let busy = 0, probe = null, miss = 0, dead = false, scan = -9;
     const dim = () => [el.videoWidth, el.videoHeight];
     // src：自己解碼的影格 { f, r }，沒有就從正在播的畫面裁
     const cut = (b, src) => {
       const cv = pool.pop() || Object.assign(document.createElement('canvas'), { width: SZ, height: SZ }), c = cv.getContext('2d', { willReadFrequently: true }); c.fillStyle = '#000'; c.fillRect(0, 0, SZ, SZ);
       if (src) { c.save(); c.scale(SZ / b.s, SZ / b.s); c.translate(-b.x, -b.y); Engine.paint(c, src.f, src.r, ...dim()); c.restore(); } else c.drawImage(el, b.x, b.y, b.s, b.s, 0, 0, SZ, SZ); return cv;
     };
+    // 背景小圖：一秒約 12 張，用來看鏡頭有沒有動
+    let tiny = null; function snap(t, src) {
+      const C = K.cams; if (C.length && t - C.at(-1).t < .075 && t >= C.at(-1).t) return; const [W, H] = dim(), k = Math.max(W, H) / 160, w = Math.round(W / k), h = Math.round(H / k); if (!w || !h) return;
+      if (!tiny || tiny.canvas.width !== w || tiny.canvas.height !== h) tiny = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
+      if (src) { tiny.save(); tiny.scale(1 / k, 1 / k); Engine.paint(tiny, src.f, src.r, W, H); tiny.restore(); } else tiny.drawImage(el, 0, 0, w, h);
+      const p = tiny.getImageData(0, 0, w, h).data, d = new Uint8Array(w * h); for (let i = 0; i < d.length; i++) d[i] = (p[i * 4] * 77 + p[i * 4 + 1] * 150 + p[i * 4 + 2] * 29) >> 8; C.push({ t, w, h, d, k }); while (C[0].t < t - 6) C.shift();
+    }
+    const cams = tr => K.cams.filter(c => c.t > tr[0].t - .1 && c.t < tr.at(-1).t + .1).map(c => { const { b } = tr.reduce((a, f) => Math.abs(f.t - c.t) < Math.abs(a.t - c.t) ? f : a), z = c.k; return { ...c, m: [(b.x + b.s * .15) / z, b.y / z, (b.x + b.s * .85) / z, (b.y + b.s) / z] }; });
     // 還沒找到人：整個畫面分幾塊各看一次，挑最大的那個
     async function look(pt, src) {
       if (probe || !Pose.ready) return; probe = 1; const [w, h] = dim(), m = Math.min(w, h), n = Math.max(1, Math.ceil((Math.max(w, h) / m - 1) / .4) + 1), wins = [];
@@ -84,7 +138,7 @@ const Form = (() => {
     function frame(t) {
       if (dead || !Pose.ready || !el.videoWidth) return; const F = K.frames;
       if (!K.box) { if (file) { hold(true); look().then(() => hold(false)); } else if (t - scan > .3) { scan = t; look(); } return; }
-      if (F.length && t - F.at(-1).t < .026) return; F.push({ t, b: { ...K.box }, cv: cut(K.box) });
+      if (F.length && t - F.at(-1).t < .026) return; F.push({ t, b: { ...K.box }, cv: cut(K.box) }); snap(t);
       while (F.length && F[0].t < t - 6) { const f = F.shift(); if (f.cv && !f.go) pool.push(f.cv); }
       if (file && K.wait > 10) hold(true); pump();
     }
@@ -106,7 +160,7 @@ const Form = (() => {
     let one = null, two = null; async function step(t, src) { // one、two：前一格、前兩格算完時的框
       let b = await (two || one); if (dead) return; const F = K.frames;
       if (!b) { await one; one = two = null; while (probe) await new Promise(r => setTimeout(r, 10)); if (!K.box && !(t - scan < .15)) { scan = t; await look(null, src); } b = K.box; if (!b || dead) return; }
-      const f = { t, b: { ...b }, cv: cut(b, src), go: 1 }, was = one; F.push(f); while (F[0].t < t - 6) F.shift(); two = one;
+      const f = { t, b: { ...b }, cv: cut(b, src), go: 1 }, was = one; F.push(f); snap(t, src); while (F[0].t < t - 6) F.shift(); two = one;
       one = Promise.all([Pose.points(f.cv).catch(e => { console.warn('form', e); return null; }), was]).then(([p]) => { if (p) take(f, p); else f.cv = null; return K.box; });
     }
     async function pump() {
@@ -118,11 +172,11 @@ const Form = (() => {
     function check(end) {
       const F = K.frames, now = F.at(-1)?.t; if (now == null) return; const tr = F.filter(f => f.p), last = tr.at(-1)?.t ?? 0;
       if (!K.hit) { const s = detect(tr.filter(f => f.t > K.done - .3), K.right).find(s => s.t > K.done + 1 && (end || last > s.t + .35)); if (s) { K.hit = s; K.fill = [s.t - 1.5, s.t + 1.55]; } }
-      if (!K.hit) return; const t = K.hit.t, [a, b] = K.fill, f = tr.filter(q => q.t > t), down = f.find(q => q.t > t + .3 && Math.min(q.p[9][1], q.p[10][1]) > q.p[0][1]);
+      if (!K.hit) return; const t = K.hit.t, [a, b] = K.fill, f = tr.filter(q => q.t > t), fell = q => Math.min(q.p[9][1], q.p[10][1]) > (q.p[0][1] * .5 + (q.p[5][1] + q.p[6][1]) * .25), down = f.find((q, i) => q.t > t + .3 && fell(q) && f.slice(i, i + 5).length > 4 && f.slice(i, i + 5).every(fell)); // 要連續幾格都放下，一格看錯不算
       if (!end && !(last > t + 1.55 || down && last > t + .8)) return; if (!end && !file && now < t + 5 && F.some(q => q.cv && q.t > a && q.t < (down && !file ? Math.min(b, down.t + .3) : b))) return; // 漏掉的還沒補完
       // 補完後的格子比較密，再看一次出手在哪一格
       const fine = detect(tr.filter(q => q.t > t - 1.6 && q.t < t + .8), K.right).reduce((z, q) => Math.abs(q.t - t) < Math.abs(z - t) ? q.t : z, t + .35), t0 = Math.abs(fine - t) < .3 ? fine : t;
-      K.done = t0; K.hit = K.fill = null; const use = tr.filter(q => q.t > t0 - 1.5 && q.t < t0 + 1.6), m = analyse(use, t0, K.right); if (m) shot(t0, use, m);
+      K.done = t0; K.hit = K.fill = null; const use = tr.filter(q => q.t > t0 - 1.5 && q.t < t0 + 1.6), m = analyse(use, t0, K.right, cams(use)); if (m) shot(t0, use, m);
       if (end) check(true);
     }
     Object.defineProperty(K, 'wait', { get: () => K.frames.filter(f => f.cv).length });
@@ -139,11 +193,11 @@ const Form = (() => {
   const pack = (n, tr, t0, H) => new Blob([JSON.stringify([n, ...tr.filter(f => f.t < t0 + 1.2).map(f => [Math.round((f.t - t0) * 1000), ...f.p.flatMap(q => [Math.round(q[0] / H * 1000), Math.round(q[1] / H * 1000), Math.round(q[2] * 9)])])]) + '\n']);
   const tracks = async id => { const b = await Clips.get(id + 'p'), m = new Map(); if (b) for (const l of (await b.text()).split('\n')) try { const [n, ...a] = JSON.parse(l); m.set(n, a.map(q => ({ t: q[0] / 1000, p: Array.from({ length: 17 }, (_, i) => [q[1 + i * 3], q[2 + i * 3], q[3 + i * 3] / 9]) }))); } catch {} return m; };
   // 匯入的備份不可信，逐欄檢查
-  const NUM = ['t', 'n', 'r', 'k', 'e', 'x', 'l', 'h', 'j', 'dip', 'set'], num = v => typeof v === 'number' && isFinite(v);
+  const NUM = ['t', 'n', 'r', 'k', 'e', 'x', 'l', 's', 'h', 'j', 'u', 'w', 'df', 'ds', 'dip', 'set'], num = v => typeof v === 'number' && isFinite(v);
   const clean = s => {
     if (!s || typeof s.id !== 'string' || !/^f[\w-]{1,40}$/.test(s.id) || !num(s.start) || !Array.isArray(s.shots)) return null;
     return { id: s.id, start: s.start, up: num(s.up) ? s.up : s.start, secs: num(s.secs) ? s.secs : 0, right: s.right ? 1 : 0, name: typeof s.name === 'string' ? s.name.slice(0, 30) : '', asp: num(s.asp) && s.asp > .2 && s.asp < 5 ? s.asp : 16 / 9, src: s.src === 'file' ? 'file' : 'camera', ...(num(s.dt) ? { dt: s.dt } : {}), ...(s.duo ? { duo: 1 } : {}),
-      shots: s.shots.slice(0, 2000).filter(q => q && num(q.t)).map(q => { const o = {}; for (const k of NUM) if (num(q[k])) o[k] = q[k]; if (q.side) o.side = 1; if (q.m === 0 || q.m === 1) o.m = q.m; return o; }) };
+      shots: s.shots.slice(0, 2000).filter(q => q && num(q.t)).map(q => { const o = {}; for (const k of NUM) if (num(q[k])) o[k] = q[k]; if (q.side) o.side = 1; if (q.face) o.face = 1; if (q.m === 0 || q.m === 1) o.m = q.m; return o; }) };
   };
   const restore = a => { let n = 0; for (const s of (Array.isArray(a) ? a : []).map(clean)) if (s && (!all[s.id] || s.up > all[s.id].up)) { all[s.id] = s; n++; } if (n && !put()) throw new Error('full'); return n; };
 
@@ -164,12 +218,24 @@ const Form = (() => {
     { k: 'e', name: _('Elbow before release', '出手前手肘'), un: '°', noise: 9, tip: _('Tightest elbow angle while the ball is up', '舉球時手肘彎得最多的角度') },
     { k: 'x', name: _('Elbow after release', '出手後手肘'), un: '°', noise: 14, tip: _('180° is a fully straight arm', '手臂完全打直是 180°') },
     { k: 'l', name: _('Body lean', '身體傾斜'), un: '°', noise: 4, tip: _('At release. Plus is forward, minus is back', '出手瞬間，正數往前、負數往後') },
-    { k: 'r', name: _('Release time', '出手時間'), un: _(' s', ' 秒'), fix: 2, noise: .09, tip: _('From the lowest hand position to release', '手在最低點到球離手') },
-    { k: 'h', name: _('Follow-through', '出手後停留'), un: _(' s', ' 秒'), fix: 1, noise: .3, tip: _('How long your hand stays up at head height, up to 1.5 s', '手停在頭的高度多久，最多算到 1.5 秒') },
+    { k: 's', name: _('Sideways tilt', '身體歪斜'), un: '°', noise: 3, tip: _('Filmed from the front or back. Plus is to your right, minus is to your left', '正面或背面拍才有。正數往右歪、負數往左歪') },
+    { k: 'r', name: _('Release time', '出手時間'), un: _(' s', ' 秒'), fix: 2, noise: .12, tip: _('From the lowest hand position to release', '手在最低點到球離手') },
+    { k: 'h', name: _('Follow-through', '出手後停留'), un: _(' s', ' 秒'), fix: 1, noise: .15, tip: _('How long your hand stays up at head height, up to 1.5 s', '手停在頭的高度多久，最多算到 1.5 秒') },
+    { k: 'u', name: _('Take-off to release', '起跳到出手'), un: _(' s', ' 秒'), fix: 2, noise: .06, tip: _('From your feet leaving the floor to the ball leaving your hand', '腳離地到球離手隔多久') },
     { k: 'j', name: _('Release vs. jump peak', '出手和跳躍最高點'), un: _(' s', ' 秒'), fix: 2, noise: .07, tip: _('Minus is before the peak, plus is after', '負數是到最高點前就出手，正數是之後') },
+    { k: 'df', name: _('Landing, front to back', '落地前後偏移'), un: _(' cm', ' 公分'), noise: 8, tip: _('Take-off spot to landing spot. Plus is toward the hoop. About right for a height near 175 cm', '從起跳到落地移了多少，正數往籃框。以身高約 175 公分估算') },
+    { k: 'ds', name: _('Landing, side to side', '落地左右偏移'), un: _(' cm', ' 公分'), noise: 6, tip: _('Filmed from the front or back. Plus is to your right', '正面或背面拍才有，正數往你的右邊。以身高約 175 公分估算') },
+    { k: 'w', name: _('Stance width', '雙腳站寬'), un: _('× shoulders', ' 倍肩寬'), fix: 1, noise: .2, tip: _('Filmed from the front or back. Distance between your ankles just before take-off', '正面或背面拍才有。起跳前兩腳腳踝的距離') },
   ];
-  const show = (it, v) => (v > 0 && /[lj]/.test(it.k) ? '+' : '') + v.toFixed(it.fix || 0), sd = a => { const m = avg(a); return Math.sqrt(avg(a.map(v => (v - m) ** 2))); };
-  const line = q => ITEMS().filter(i => 'kexr'.includes(i.k) && q[i.k] != null).map(i => `${i.name} ${show(i, q[i.k])}${i.un}`).join(' · ');
+  // 動作一致度：每一球跟自己這次的中位數比。差在量測誤差以內不扣分，超過才扣；少於 5 球或能比的項目不到 3 個就不給分
+  function steady(s) {
+    const its = ITEMS().filter(i => /^(k|e|l|s|h|j|w|df|ds)$/.test(i.k)).map(i => { const v = s.shots.map(q => q[i.k]).filter(z => z != null); return v.length > 4 && { i, m: mid(v) }; }).filter(Boolean), out = new Map(); if (its.length < 3) return out;
+    for (const q of s.shots) { const d = its.filter(({ i }) => q[i.k] != null).map(({ i, m }) => ({ i, d: (q[i.k] - m) / i.noise, v: q[i.k] - m })); if (d.length < 3) continue; const w = d.reduce((a, b) => Math.abs(b.d) > Math.abs(a.d) ? b : a); out.set(q, { v: Math.round(avg(d.map(z => 100 * Math.exp(-Math.max(0, Math.abs(z.d) - 1) * .5)))), off: Math.abs(w.d) > 1.5 ? w : null }); }
+    return out.size > 4 ? out : new Map();
+  }
+  const show = (it, v) => (v > 0 && /^(l|j|s|df|ds)$/.test(it.k) ? '+' : '') + v.toFixed(it.fix || 0), sd = a => { const m = avg(a); return Math.sqrt(avg(a.map(v => (v - m) ** 2))); };
+  const offBy = z => { const n = Math.abs(z.v).toFixed(z.i.fix || 0) + z.i.un; return _(`${z.i.name}: ${n} ${z.v > 0 ? 'more' : 'less'} than usual`, `${z.i.name}比平常${z.v > 0 ? '多' : '少'} ${n}`); };
+  const line = q => ITEMS().filter(i => /^(k|e|r|u|h)$/.test(i.k) && q[i.k] != null).map(i => `${i.name} ${show(i, q[i.k])}${i.un}`).join(' · ');
 
   // ================= 骨架 =================
   const BONES = [[5, 6], [11, 12], [5, 11], [6, 12], [5, 7], [7, 9], [6, 8], [8, 10], [11, 13], [13, 15], [12, 14], [14, 16]];
@@ -188,7 +254,7 @@ const Form = (() => {
   // 每一球出手瞬間疊在一起：線越集中，動作越一致
   function overlay(s, T) {
     const R = ARM(!!s.right), P = s.shots.map(q => [q, poseAt(T.get(q.n), 0)]).filter(q => q[1] && q[0].side === (s.shots.filter(z => z.side).length > 2 ? 1 : q[0].side)); if (P.length < 2) return '';
-    const N = P.map(([q, p]) => { const hx = (p[11][0] + p[12][0]) / 2, hy = (p[11][1] + p[12][1]) / 2, k = 70 / torso(p), d = Math.sign(p[R[2]][0] - (p[5][0] + p[6][0]) / 2) || 1; return { m: q.m, p: p.map(z => [150 + d * (z[0] - hx) * k, 190 + (z[1] - hy) * k, z[2]]) }; });
+    const N = P.map(([q, p]) => { const hx = (p[11][0] + p[12][0]) / 2, hy = (p[11][1] + p[12][1]) / 2, k = 70 / torso(p), d = facing(T.get(q.n), 0) || Math.sign(p[R[2]][0] - (p[5][0] + p[6][0]) / 2) || 1; return { m: q.m, p: p.map(z => [150 + d * (z[0] - hx) * k, 190 + (z[1] - hy) * k, z[2]]) }; });
     const mean = N[0].p.map((_, i) => [0, 1].map(k => mid(N.map(n => n.p[i][k])))), path = p => [...BONES, 0].map(b => b ? `M${p[b[0]].slice(0, 2).map(v => v.toFixed(1))}L${p[b[1]].slice(0, 2).map(v => v.toFixed(1))}` : `M${((p[5][0] + p[6][0]) / 2).toFixed(1)},${((p[5][1] + p[6][1]) / 2).toFixed(1)}L${p[0].slice(0, 2).map(v => v.toFixed(1))}`).join('');
     return `<svg class="ov" viewBox="0 0 300 340" role="img" aria-label="${_('Release poses of every shot, overlaid', '每一球出手姿勢疊圖')}">${N.map(n => `<path d="${path(n.p)}" stroke="${n.m === 0 ? '#3a9bc0' : '#ff7a45'}" stroke-width="2.5" opacity="${Math.max(.15, Math.min(.5, 3 / N.length)).toFixed(2)}"/>`).join('')}<path d="${path(mean)}" stroke="#fff" stroke-width="4"/></svg>`;
   }
@@ -303,7 +369,7 @@ const Form = (() => {
     page(V, U) {
       const a = list(), right = handOf();
       V.innerHTML = `<div class="band"><div class="in"><h1>${_('Check my form', '檢查動作')}</h1><p class="mut" style="margin-top:8px;max-width:40em">${_('Only looks at your shooting motion. No hoop needed. It finds each shot by itself, measures it, and lets you replay it slowly with a skeleton or put two shots side by side.', '只看投籃動作，不用拍到籃框。每一球自動抓出來、量數據，可以看骨架慢動作，也可以把兩球放在一起比。')}</p>
-      <div class="two" style="margin-top:22px;align-items:center"><div>${spotSVG()}</div><div><ul class="tips"><li>${_('Put the phone at your side, about waist high, 3 to 5 m away. Your shooting hand side is best.', '手機放在你的側面、約腰的高度，距離 3 到 5 公尺。放在投籃手那一側最好。')}</li><li>${_('Fit your whole body in frame, with room above your head for your arms.', '全身都要入鏡，頭上留空間給舉起來的手。')}</li><li>${_('It follows one person. If others are around, tap the one to follow.', '一次只看一個人。旁邊有別人時，點一下畫面上要看的人。')}</li></ul>
+      <div class="two" style="margin-top:22px;align-items:center"><div>${spotSVG()}</div><div><ul class="tips"><li>${_('Put the phone at your side, about waist high, 3 to 5 m away. Your shooting hand side is best.', '手機放在你的側面、約腰的高度，距離 3 到 5 公尺。放在投籃手那一側最好。')}</li><li>${_('Fit your whole body in frame, with room above your head for your arms.', '全身都要入鏡，頭上留空間給舉起來的手。')}</li><li>${_('From the side you get elbow, lean and landing forward or back. From straight in front or behind you get sideways tilt, stance width and landing left or right.', '側面量得到手肘、前後傾斜、落地前後偏移；正面或正後方量得到身體歪斜、雙腳站寬、落地左右偏移。')}</li><li>${_('Keep the phone still. If the picture moves, landing is left blank.', '手機要固定不動。畫面有晃動時，落地偏移會留白。')}</li><li>${_('It follows one person. If others are around, tap the one to follow.', '一次只看一個人。旁邊有別人時，點一下畫面上要看的人。')}</li></ul>
       <div class="hd" style="margin-top:18px"><span class="mut">${_('Shooting hand', '投籃手')}</span>${U.seg('fh', [['r', _('Right', '右手')], ['l', _('Left', '左手')]], right ? 'r' : 'l')}</div></div></div>
       <div class="acts"><button class="pri" id="fo">${_('Open camera', '開啟鏡頭')}</button><button id="fi">${_('Import a video', '匯入影片')}</button></div>
       <section class="card" style="margin-top:28px"><h2>${_('Two phones: form plus makes', '雙裝置：動作和進球一起看')}</h2><p style="max-width:46em">${_('One phone faces the hoop and counts makes. The second stands at your side and keeps the replay of every shot, already marked make or miss, so you can see what changes when you miss.', '一台對著籃框記進球，另一台放在側面，把每一球的動作存下來，並標好進或沒進，看得出沒進的時候動作差在哪裡。')}</p><p class="mut sm" style="margin-top:8px">${_('Start practice on the first phone, then tap Add a second phone. Your form check is saved on the second phone when you close it.', '用第一台按「開始練習」，再按「加入第二台裝置」。結束時在第二台按關閉，動作檢查就會存在第二台。')}</p><div class="acts"><button id="f2">${_('Start with this phone at the hoop', '這台對籃框，開始練習')}</button></div></section>
@@ -312,13 +378,14 @@ const Form = (() => {
       E('#fi').onclick = () => { const i = document.createElement('input'); i.type = 'file'; i.accept = 'video/*'; i.onchange = () => i.files[0] && open('file', i.files[0]); i.click(); };
     },
     async one(V, U, s) {
-      const n = s.shots.length, mk = s.shots.filter(q => q.m === 1), ms = s.shots.filter(q => q.m === 0), I = ITEMS(), val = (k, a = s.shots) => a.map(q => q[k]).filter(v => v != null), flat = n && s.shots.filter(q => q.side).length < n / 2;
+      const n = s.shots.length, C = steady(s), cs = [...C.values()].map(z => z.v), mk = s.shots.filter(q => q.m === 1), ms = s.shots.filter(q => q.m === 0), I = ITEMS(), val = (k, a = s.shots) => a.map(q => q[k]).filter(v => v != null), flat = n && s.shots.filter(q => q.side).length < n / 2;
       const rows = I.map(i => ({ i, v: val(i.k) })).filter(r => r.v.length > Math.min(1, n - 1)), worst = n > 3 && rows.filter(r => r.v.length > 3).map(r => [sd(r.v) / r.i.noise, r]).sort((a, b) => b[0] - a[0])[0], put2 = () => { save(s); route(); };
       const cmp = mk.length > 2 && ms.length > 2 ? rows.map(({ i }) => ({ i, a: val(i.k, mk), b: val(i.k, ms) })).filter(r => r.a.length > 2 && r.b.length > 2) : [];
       V.innerHTML = `<div class="band"><div class="in"><div class="hd"><a href="#form" class="mut">${_('‹ Check my form', '‹ 檢查動作')}</a><button id="fr">${s.name ? h(s.name) : _('Add a name', '加上名字')}</button></div><h1 style="margin:18px 0 4px">${_(`${n} shot${n === 1 ? '' : 's'} checked`, `檢查了 ${n} 球的動作`)}</h1><p class="mut">${h([U.when(s.start), U.dur(s.secs), mk.length + ms.length ? _(`${mk.length} makes, ${ms.length} misses`, `進 ${mk.length}，沒進 ${ms.length}`) : ''].filter(Boolean).join(' · '))}</p>
       ${!n ? `<p class="card" style="margin-top:20px">${_('No shooting motion was found, but the video is saved. Film from the side with the whole body in frame, or analyse it again.', '沒有找到投籃動作，但影片有留下來。請從側面拍、全身入鏡，或重新分析一次。')}</p><video id="fv0" class="done" controls playsinline muted></video>` : ''}
-      ${flat ? `<p class="warn" style="margin-top:18px">${_('Most shots weren’t filmed from the side, so elbow and lean aren’t measured. The replays still work.', '大部分的球不是從側面拍的，所以沒有手肘和身體傾斜的數據。回放還是可以看。')}</p>` : ''}
-      ${n ? `<section class="sec"><h2>${_('Shot by shot', '每一球')}</h2><p class="mut" style="margin-bottom:6px">${_('Tap a shot for the slow-motion skeleton replay and to compare it.', '點一球看骨架慢動作，也可以選另一球來比。')}</p><div class="shots">${s.shots.map((q, i) => `<button class="row" data-i="${i}"><div><p><b>${_('Shot ' + (i + 1), `第 ${i + 1} 球`)}</b> <span class="mut">${clock(q.t)}</span></p><small class="mut">${line(q)}</small></div>${q.m == null ? '<span></span>' : `<span class="tag ${q.m ? 'i' : 'o'}">${mm(q.m)}</span>`}</button>`).join('')}</div></section>` : ''}
+      ${cs.length ? `<div class="same"><b class="num">${Math.round(avg(cs))}</b><div><h2>${_('Consistency', '動作一致度')}</h2><p class="mut">${_('Out of 100. How closely each shot matches your own usual motion this session. It says nothing about whether the motion is right.', '滿分 100。每一球和你這次平常的動作有多像，不是在評動作好不好。')}</p></div></div>` : n ? `<p class="mut" style="margin-top:18px">${_('A consistency score needs at least 5 clearly measured shots.', '要有 5 球以上量得清楚，才會給動作一致度分數。')}</p>` : ''}
+      ${flat ? `<p class="warn" style="margin-top:18px">${_('Most shots weren’t filmed from the side, so elbow, forward lean and front-to-back landing aren’t measured. From straight in front or behind you get sideways tilt, side landing and stance width instead.', '大部分的球不是從側面拍的，所以沒有手肘、前後傾斜和落地前後偏移。從正面或正後方拍，會改量身體歪斜、落地左右偏移和雙腳站寬。')}</p>` : ''}
+      ${n ? `<section class="sec"><h2>${_('Shot by shot', '每一球')}</h2><p class="mut" style="margin-bottom:6px">${_('Tap a shot for the slow-motion skeleton replay and to compare it.', '點一球看骨架慢動作，也可以選另一球來比。')}</p><div class="shots">${s.shots.map((q, i) => `<button class="row" data-i="${i}"><div><p><b>${_('Shot ' + (i + 1), `第 ${i + 1} 球`)}</b> <span class="mut">${clock(q.t)}</span></p><small class="mut">${C.has(q) ? `<b>${_('Consistency', '一致度')} ${C.get(q).v}</b> · ` : ''}${line(q)}</small>${C.get(q)?.off ? `<small class="off">${offBy(C.get(q).off)}</small>` : ''}</div>${q.m == null ? '<span></span>' : `<span class="tag ${q.m ? 'i' : 'o'}">${mm(q.m)}</span>`}</button>`).join('')}</div></section>` : ''}
       ${rows.length ? `<section class="sec"><h2>${_('Average', '平均')}</h2>${worst ? `<p style="margin-bottom:14px"><b>${worst[0] > 1.3 ? _(`${worst[1].i.name} changes most from shot to shot (±${sd(worst[1].v).toFixed(worst[1].i.fix || 0)}${worst[1].i.un}).`, `每球差最多的是「${worst[1].i.name}」，大約差 ±${sd(worst[1].v).toFixed(worst[1].i.fix || 0)}${worst[1].i.un}。`) : _('Your motion is steady from shot to shot.', '每一球的動作都很穩定。')}</b></p>` : ''}<div class="two"><div id="fOv" class="card" hidden><h2>${_('Release, every shot overlaid', '出手瞬間，每一球疊在一起')}</h2><div></div><p class="mut sm" style="margin-top:10px">${_('The tighter the lines, the more repeatable your shot. White is the middle one.', '線越集中，動作越一致。白線是中間值。')}</p></div><div class="tiles">${rows.map(({ i, v }) => `<div>${i.name}<b class="num">${show(i, avg(v))}<small> ${i.un.trim()}${v.length > 1 ? ` ±${sd(v).toFixed(i.fix || 0)}` : ''}</small></b>${i.tip}</div>`).join('')}</div></div></section>` : ''}
       ${cmp.length ? `<section class="sec"><h2>${_('Makes vs. misses', '進和沒進差在哪')}</h2><table><tr><td></td><th>${mm(1)}</th><th>${mm(0)}</th></tr>${cmp.map(({ i, a, b }) => { const far = Math.abs(avg(a) - avg(b)) > i.noise; return `<tr><td>${far ? `<b>${i.name}</b>` : i.name}</td><td>${show(i, avg(a))}${i.un}</td><td>${far ? '<b>' : ''}${show(i, avg(b))}${i.un}${far ? '</b>' : ''}</td></tr>`; }).join('')}</table><p class="mut sm" style="margin-top:10px">${_('Bold means the gap is bigger than the usual measuring error. With few shots it can still be chance.', '粗體是差距比量測誤差大的項目。球數少的時候也可能只是剛好。')}</p></section>` : ''}
       <p class="mut sm" style="margin-top:22px;max-width:60em">${_('Estimated from video, so expect a few degrees of error. Best for comparing with yourself, filmed from the same spot.', '數字是從影片推估的，會有幾度誤差。適合手機放同一個位置、跟自己比。')}</p>
@@ -373,7 +440,7 @@ const Form = (() => {
     async function load(k, c) {
       const mine = {}; load.job = mine; if (cur) { playing = false; cur.forEach(p => p.off()); } i = k; const q = s.shots[i]; cur = [pane(k), ...(c == null ? [] : [pane(c)])]; const box = E('#vp'); box.className = c == null ? '' : 'pair'; box.replaceChildren(...cur.map(p => p.el)); ui();
       E('#vh').textContent = nm(i); E('#vc').value = c ?? ''; for (const o of E('#vc').options) o.disabled = o.value === String(i); E('#v1').disabled = !i; E('#v2').disabled = i === s.shots.length - 1; E('#m1').setAttribute('aria-pressed', q.m === 1); E('#m0').setAttribute('aria-pressed', q.m === 0);
-      const two = c == null ? null : s.shots[c]; E('#vt').innerHTML = `<table style="margin-top:10px">${two ? `<tr><td></td><th>${nm(i)}</th><th>${nm(c)}</th></tr>` : ''}${ITEMS().filter(t => q[t.k] != null || two?.[t.k] != null).map(t => { const f = z => z[t.k] == null ? '–' : show(t, z[t.k]) + t.un, far = two && q[t.k] != null && two[t.k] != null && Math.abs(q[t.k] - two[t.k]) > t.noise; return `<tr><td>${far ? `<b>${t.name}</b>` : t.name}</td><td>${f(q)}</td>${two ? `<td>${far ? `<b>${f(two)}</b>` : f(two)}</td>` : ''}</tr>`; }).join('')}</table>`;
+      const two = c == null ? null : s.shots[c], G = steady(s), sc = z => G.get(z)?.v ?? '–'; E('#vt').innerHTML = `<table style="margin-top:10px">${two ? `<tr><td></td><th>${nm(i)}</th><th>${nm(c)}</th></tr>` : ''}${G.has(q) || G.has(two) ? `<tr><td>${_('Consistency', '動作一致度')}</td><td>${sc(q)}</td>${two ? `<td>${sc(two)}</td>` : ''}</tr>` : ''}${ITEMS().filter(t => q[t.k] != null || two?.[t.k] != null).map(t => { const f = z => z[t.k] == null ? '–' : show(t, z[t.k]) + t.un, far = two && q[t.k] != null && two[t.k] != null && Math.abs(q[t.k] - two[t.k]) > t.noise; return `<tr><td>${far ? `<b>${t.name}</b>` : t.name}</td><td>${f(q)}</td>${two ? `<td>${far ? `<b>${f(two)}</b>` : f(two)}</td>` : ''}</tr>`; }).join('')}</table>`;
       const ok = await Promise.all(cur.map(p => p.ready)); if (load.job !== mine || !live) return; if (ok.includes(false)) return toast(_('This video can’t be played.', '這段錄影無法播放。'));
       await sync(s, q, T.get(q.n), cur[0].v, t => cur[0].seek(t)); if (load.job !== mine || !live) return; await go(0);
     }
@@ -387,5 +454,5 @@ const Form = (() => {
     d.onclose = () => { d.onclose = null; live = false; cur?.forEach(p => p.off()); URL.revokeObjectURL(url); d.innerHTML = ''; route(); }; d.showModal(); d.scrollTop = 0; load(i, null);
   }
 
-  return { detect, analyse, tracker, around, side, views, list, get: id => all[id], all, clean, restore, get on() { return !!A; } };
+  return { detect, analyse, steady, tracker, around, side, views, list, get: id => all[id], all, clean, restore, get on() { return !!A; } };
 })();
