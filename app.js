@@ -416,7 +416,7 @@ if (!self.claude && /^http/.test(location.protocol)) {
   // 網址用隨機寫法，才不會問到節點上存的舊檔案（原因寫在 sw.js）。document.lastModified 是這一頁發佈的時間
   let last = 0; const mine = Date.parse(document.lastModified), born = Date.now(), ask = () => fetch('index.html'.replace(/[a-z]/g, c => Math.random() < .5 ? c : '%' + c.charCodeAt(0).toString(16)), { method: 'HEAD', cache: 'no-store' }).then(r => r.ok ? r.headers.get('last-modified') : null).catch(() => null);
   const look = async () => {
-    if (document.hidden || Date.now() - last < 60000) return; last = Date.now(); const now = await ask(); if (!now || !(Date.parse(now) > mine) || Math.abs(mine - born) < 3000 || sessionStorage.fresh === now || $('#fresh') || !$('#live').hidden) return;
+    if (document.hidden || Date.now() - last < 60000) return; last = Date.now(); const now = await ask(); if (!now || !(Date.parse(now) > mine + 10000) || Math.abs(mine - born) < 3000 || sessionStorage.fresh === now || $('#fresh') || !$('#live').hidden) return;
     const b = document.createElement('button'); b.id = 'fresh'; b.textContent = _('New version. Tap to update', '有新版本，點這裡更新'); b.onclick = () => { if (!$('#live').hidden) return b.remove(); sessionStorage.fresh = now; location.reload(); }; document.body.append(b);
   };
   look(); document.addEventListener('visibilitychange', look); setInterval(look, 180000);
