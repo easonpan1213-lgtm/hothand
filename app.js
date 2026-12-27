@@ -347,18 +347,21 @@ function editSess(s, done) {
 async function play(s, list, done) {
   const from = s, blob = await Clips.get(s.id); if (!blob) return toast(_('This video isn’t on this device.', '這台裝置上沒有這次的錄影。'));
   s = Film.local(s, await Clips.cut(s.id)); const d = $('#player'), url = URL.createObjectURL(blob); let k = 0, slow = false, live = true;
-  d.innerHTML = `<div class="pv"><video playsinline muted></video><canvas></canvas></div><p id="v5" style="padding:12px 16px 6px"></p><div class="ctl"><button id="v1">${_('Previous', '上一球')}</button><button id="v2">${_('Next', '下一球')}</button><button id="v3">${_('Slow motion', '慢動作')}</button>${done && Flag.can(s) ? `<button id="v6">${_('Wrong call', '這球判錯')}</button>` : ''}<button id="v4">${_('Close', '關閉')}</button></div>`;
+  d.innerHTML = `<div class="pv"><video playsinline muted></video><canvas></canvas></div><p id="v5" style="padding:12px 16px 6px"></p><div class="ctl"><button id="v1">${_('Previous', '上一球')}</button><button id="v2">${_('Next', '下一球')}</button><button id="v3">${_('Slow motion', '慢動作')}</button><button id="v7" hidden></button>${done && Flag.can(s) ? `<button id="v6">${_('Wrong call', '這球判錯')}</button>` : ''}<button id="v4">${_('Close', '關閉')}</button></div>`;
   const v = $('video', d), cv = $('canvas', d); v.src = url; d.showModal();
   await new Promise(r => { v.onloadedmetadata = r; v.onerror = r; });
   if (v.error) { d.close(); return toast(_('This video can’t be played.', '這段錄影無法播放。')); }
   if (!isFinite(v.duration)) { v.currentTime = 1e7; await new Promise(r => { v.ondurationchange = r; setTimeout(r, 2500); }); } // 瀏覽器錄的 webm 沒有長度
+  // 進球特效直接疊在回放上，影片檔不動，所以以前的紀錄也有。按鈕輪流換：火焰、閃電、關閉
+  const FX = { fire: _('Fire', '火焰'), bolt: _('Lightning', '閃電'), off: _('Off', '關閉') }, hits = new Map(s.view ? list.map(i => s.shots[i]).filter(q => q.m && q.l?.length).map(q => [q, Film.hit(q)]) : []); let fx = Object.hasOwn(FX, Store.cfg.fx) ? Store.cfg.fx : 'fire';
+  const named = () => { $('#v7').hidden = !hits.size; $('#v7').textContent = _('Effect: ', '特效：') + FX[fx]; }; named(); $('#v7').onclick = () => { const a = Object.keys(FX); fx = Store.cfg.fx = a[(a.indexOf(fx) + 1) % a.length]; Store.saveCfg(); named(); go(k); };
   const go = i => { if (i < 0 || i >= list.length) return; k = i; const q = s.shots[list[k]]; v.currentTime = Math.max(0, q.t - 1.3); v.playbackRate = slow ? .35 : 1; v.play().catch(() => {}); $('#v5').textContent = [_('Shot ' + (list[k] + 1), `第 ${list[k] + 1} 球`), s.who && Who.name(s, q.u), mm(q.m), Moves.title(COURTS[s.court], q) || areaName(COURTS[s.court], q), !q.m && Miss.title(q.i), q.n > 0 && Moves.drib(q.n), q.a && _(`Arc ${q.a}°`, `入射角 ${q.a}°`)].filter(Boolean).join(' · '); $('#v1').disabled = !k; $('#v2').disabled = k === list.length - 1; };
   let shownT = null; const seen = (n, m) => { shownT = m.mediaTime; if (live) v.requestVideoFrameCallback(seen); }; v.requestVideoFrameCallback?.(seen); // 以畫面上實際那一格的時間為準
   const paint = () => {
     if (!live) return; requestAnimationFrame(paint); const q = s.shots[list[k]], w = cv.clientWidth, hh = cv.clientHeight; if (cv.width !== w) cv.width = w; if (cv.height !== hh) cv.height = hh;
-    const c = cv.getContext('2d'); c.clearRect(0, 0, w, hh); const t = ((shownT ?? v.currentTime) - q.t) * 100;
-    if (q.l && s.view) { const a = s.view.a, W = w / hh > a ? hh * a : w, H = W / a; drawTrail(c, Film.trail(s.view, q, shownT ?? v.currentTime, (w - W) / 2, (hh - H) / 2, W, H)); }
-    if (t > 260 && !v.seeking) k < list.length - 1 ? go(k + 1) : v.pause();
+    const c = cv.getContext('2d'); c.clearRect(0, 0, w, hh); const now = shownT ?? v.currentTime, t = (now - q.t) * 100, hot = fx !== 'off' && hits.has(q) ? now - hits.get(q) : -1;
+    if (q.l && s.view) { const a = s.view.a, W = w / hh > a ? hh * a : w, H = W / a, x = (w - W) / 2, y = (hh - H) / 2; if (hot >= 0) Fx.draw(fx, c, x + (s.view.cx + (q.o?.[0] || 0)) * W, y + (s.view.cy + (q.o?.[1] || 0)) * H, s.view.r * W, hot, Math.round(q.t * 10), [x, y, W, H]); drawTrail(c, Film.trail(s.view, q, now, x, y, W, H)); }
+    if (t > 260 && (hot < 0 || hot > Fx.LIFE) && !v.seeking) k < list.length - 1 ? go(k + 1) : v.pause();
   };
   $('#v1').onclick = () => go(k - 1); $('#v2').onclick = () => go(k + 1); $('#v3').onclick = e => { slow = !slow; e.target.textContent = slow ? _('Normal speed', '正常速度') : _('Slow motion', '慢動作'); go(k); }; $('#v4').onclick = () => d.close(); if ($('#v6')) $('#v6').onclick = () => { const i = list[k]; d.close(); Flag.ask(from.base || from, from.shots[i], done, () => editShot(from, i, done, false, true)); };
   d.onclose = () => { live = false; v.pause(); v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); d.innerHTML = ''; }; go(0); paint();
