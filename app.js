@@ -202,7 +202,8 @@ const views = {
     }
     if ($('#go')) $('#go').onclick = start; $('.shots').onclick = e => { const b = e.target.closest('[data-i]'); if (b) editShot(s, +b.dataset.i, sv, demo); };
     if (demo) return; if ($('#del')) sure($('#del'), again(), () => { Store.remove(s.id); location.hash = 'log'; }); if ($('#ed')) $('#ed').onclick = () => editSess(s, sv); whoWire(s, sv);
-    const box = $('#cl'); if (s.src === 'manual' || !await Clips.has(s.id)) return;
+    const box = $('#cl'); if (s.src === 'manual') return;
+    if (!await Clips.has(s.id)) { if (box.isConnected) { $('.clips', box).outerHTML = `<p class="card" id="noV">${_('There’s no video of this workout here. Videos stay where they were filmed: Safari and a Home Screen icon keep separate storage, and backups only carry the stats. If you filmed it another way, open hothand that way to see it.', '這裡沒有這次的錄影。影片只會留在當初拍攝的地方：Safari 和主畫面圖示是分開存的，備份也只帶數據。如果當初是用另一邊拍的，請從那邊打開 hothand 來看。')}</p>`; box.hidden = false; } return; }
     videoBox(s); Flag.panel($('#flg'), s.base || s, sv); const th = await Clips.getThumb(s.id), idx = f => sh.map((q, i) => f(q) ? i : -1).filter(i => i >= 0), L = [[_('All shots', '每一球'), idx(() => 1)], [_('All makes', '全部進球'), idx(q => q.m)], [_('All misses', '全部沒進'), idx(q => !q.m)]];
     const run = f => { let b = [], a = []; sh.forEach((q, i) => { if (f(q)) { if (q.m) a.push(i); else { if (a.length > b.length) b = a; a = []; } } }); return a.length > b.length ? a : b; };
     const s3 = run(q => q.x != null && isThree(c, q.x, q.y)), sa = run(() => 1); if (s3.length > 1) L.unshift([_('3PT streak', '三分連進'), s3]); if (sa.length > 2) L.unshift([_('Best streak', '最長連進'), sa]);
