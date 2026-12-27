@@ -50,38 +50,76 @@ const Film = (() => {
     };
   }
 
-  // o：{ want 要哪些球（不給就是整段）, line 要不要彈道線, on 進度 0–1, stop() 使用者取消了沒 }
-  async function make(blob, s, { want, line, on = () => {}, stop = () => false }) {
+  // 進球的時間：軌跡從上往下穿過籃框高度的那一刻。沒有軌跡就不知道
+  function hit(q) { const l = q.l; if (!l?.length) return null; let t = l.at(-3); for (let i = 3; i < l.length; i += 3) if (l[i - 1] < 0 && l[i + 2] >= 0 && Math.abs(l[i + 1]) < 80) t = l[i - 3] + (l[i] - l[i - 3]) * -l[i - 1] / (l[i + 2] - l[i - 1]); return q.t + t / 100; }
+
+  // 刪過空白片段的影片：紀錄上的時間還是原本的，拿去對影片前先換算。cut 是留下來的那幾段 [原本開始, 原本結束]
+  function at(cut, t) { let u = 0; for (const [a, b] of cut) { if (t <= b) return u + Math.max(0, t - a); u += b - a; } return u; }
+  const local = (s, cut) => cut ? { ...s, secs: cut.reduce((x, q) => x + q[1] - q[0], 0), shots: s.shots.map(q => ({ ...q, t: at(cut, q.t) })) } : s;
+
+  // 慢動作：進球前後放慢，頭尾慢慢變速。影片每秒格數越多就能放越慢，不然會一格一格的。回傳「片段裡第幾秒」對到「成品第幾秒」的函數
+  const ramp = (t, h) => Math.max(0, Math.min(1, (t - h + .5) / .15, (h + .65 - t) / .15));
+  function warp(a, b, hits, speed) {
+    const near = hits.filter(h => h > a && h < b); if (!near.length) return Object.assign(t => t, { total: b - a }); const D = .01, U = [0];
+    for (let t = a; t < b; t += D) U.push(U.at(-1) + D / (1 - (1 - speed) * Math.max(...near.map(h => ramp(t + D / 2, h))))); const f = t => { const i = Math.max(0, Math.min(U.length - 1.001, t / D)), j = Math.floor(i); return U[j] + (U[j + 1] - U[j]) * (i - j); };
+    f.total = f(b - a); return f;
+  }
+
+  // 直式畫面：能放滿就放滿，球橫飛太遠時才放寬，上下用模糊的畫面補。鏡頭從出手的人慢慢帶到籃框
+  const X = (s, q, i) => s.view.cx + (q.o?.[0] || 0) + q.l[i + 1] * s.view.r / 100, TW = 1080, TH = 1920, ease = u => (u = Math.max(0, Math.min(1, u)), u * u * (3 - 2 * u));
+  function tallView(asp, lo, hi) { const full = Math.min(1, TW / TH / asp), w = Math.min(1, Math.max(full, (hi - lo) * .95)), FW = TW / w, FH = FW / asp, big = Math.max(1, FH / TH); return { w, FW, FH, y: (TH - FH) / 2, band: FH < TH - 2, big }; }
+  function camera(s, shots, a, b, asp) {
+    const k = [], use = s.view ? shots.filter(q => q.l && q.t > a - 1 && q.t < b).sort((x, y) => x.t - y.t) : []; let lo = 1, hi = 0;
+    for (const q of use) { const r = X(s, q, 0), e = s.view.cx + (q.o?.[0] || 0), p = k.at(-1); lo = Math.min(lo, r, e); hi = Math.max(hi, r, e); if (p) { const go = q.t - 1.2; if (go > p[0]) k.push([go, p[1]]); } k.push([q.t, r], [Math.max(q.t + .3, q.m ? hit(q) : q.t + q.l.at(-3) / 100), e]); }
+    if (!k.length) { k.push([0, s.view?.cx ?? .5]); lo = hi = k[0][1]; } const v = tallView(asp, lo, hi);
+    return t => { let i = k.findIndex(q => q[0] > t), x = i < 0 ? k.at(-1)[1] : i ? k[i - 1][1] + (k[i][1] - k[i - 1][1]) * ease((t - k[i - 1][0]) / (k[i][0] - k[i - 1][0])) : k[0][1]; x = Math.max(v.w / 2, Math.min(1 - v.w / 2, x)); return { x: TW / 2 - x * v.FW, y: v.y, W: v.FW, H: v.FH, band: v.band }; };
+  }
+  // 模糊的底：先縮到很小再放大
+  let tiny = null; function blur(c, img, iw, ih) { tiny ||= Object.assign(document.createElement('canvas'), { width: 18, height: 32 }); const x = tiny.getContext('2d'), k = Math.max(18 / iw, 32 / ih); x.imageSmoothingQuality = 'medium'; x.globalAlpha = 1; x.drawImage(img, (18 - iw * k) / 2, (32 - ih * k) / 2, iw * k, ih * k); x.globalAlpha = .67; x.fillStyle = '#000'; x.fillRect(0, 0, 18, 32); x.globalAlpha = 1; c.imageSmoothingEnabled = true; c.imageSmoothingQuality = 'low'; c.drawImage(tiny, 0, 0, TW, TH); }
+
+  // 開一支新影片：回傳畫布和收尾的方法
+  async function writer(M, W, H, bitrate, ac) {
+    const codec = await M.getFirstEncodableVideoCodec(['avc', 'vp9', 'vp8'], { width: W, height: H, bitrate }); if (!codec) throw new Error('encode');
+    const mp4 = codec === 'avc', keep = mp4 && sink(), target = mp4 ? new M.StreamTarget(keep.stream) : new M.BufferTarget(), out = new M.Output({ format: mp4 ? new M.Mp4OutputFormat({ fastStart: false }) : new M.WebMOutputFormat(), target });
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d', { alpha: false }), src = new M.CanvasSource(cv, { codec, bitrate, keyFrameInterval: 2 }); out.addVideoTrack(src);
+    const au = mp4 && ac ? new M.EncodedAudioPacketSource('aac') : null; if (au) out.addAudioTrack(au); await out.start(); const type = mp4 ? 'video/mp4' : 'video/webm';
+    return { c, au, add: (u, d) => src.add(u, d), async done() { await out.finalize(); return mp4 ? keep.blob(type) : new Blob([target.buffer], { type }); }, async cancel() { if (/pending|started/.test(out.state)) await out.cancel().catch(() => {}); } };
+  }
+
+  // o：{ want 要哪些球（不給就是整段）, line 彈道線, slow 進球慢動作, fx 'fire'|'bolt', tall 直式, on 進度 0–1, stop() 使用者取消了沒 }
+  async function make(blob, s, { want, line, slow, fx, tall, on = () => {}, stop = () => false }) {
     const M = await load(), input = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS }); let out = null;
     try {
       const vt = await input.getPrimaryVideoTrack(); if (!vt || !await vt.canDecode()) throw new Error('decode');
-      const total = await vt.computeDuration(), segs = want ? cuts(s.shots, want, total) : [[0, total]], sum = segs.reduce((x, q) => x + q[1] - q[0], 0); if (!segs.length) throw new Error('empty');
-      const w0 = await vt.getDisplayWidth(), h0 = await vt.getDisplayHeight(), k = Math.min(1, 1920 / Math.max(w0, h0)), W = Math.round(w0 * k / 2) * 2, H = Math.round(h0 * k / 2) * 2;
-      const bitrate = Math.round(Math.max(3e6, Math.min(1e7, blob.size * 8 / total * 1.6))), codec = await M.getFirstEncodableVideoCodec(['avc', 'vp9', 'vp8'], { width: W, height: H, bitrate }); if (!codec) throw new Error('encode');
-      const mp4 = codec === 'avc', keep = mp4 && sink(), target = mp4 ? new M.StreamTarget(keep.stream) : new M.BufferTarget();
-      out = new M.Output({ format: mp4 ? new M.Mp4OutputFormat({ fastStart: false }) : new M.WebMOutputFormat(), target });
-      const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d', { alpha: false }), src = new M.CanvasSource(cv, { codec, bitrate, keyFrameInterval: 2 }); out.addVideoTrack(src);
-      // 聲音原封不動搬過去；格式搬不過去就只留畫面
-      const at = await input.getPrimaryAudioTrack(), ac = mp4 && at && await at.getCodec() === 'aac' && await at.getDecoderConfig(), au = ac && new M.EncodedAudioPacketSource('aac'), as = ac && new M.EncodedPacketSink(at); if (au) out.addAudioTrack(au);
-      await out.start(); const frames = new M.VideoSampleSink(vt), draw = line && s.view ? s.shots.filter(q => q.l && (!want || want(q))).sort((x, y) => x.t - y.t) : [], z = W / 800;
+      const total = await vt.computeDuration(), segs = want ? cuts(s.shots, want, total) : [[0, total]]; if (!segs.length) throw new Error('empty');
+      const w0 = await vt.getDisplayWidth(), h0 = await vt.getDisplayHeight(), asp = w0 / h0, k = Math.min(1, 1920 / Math.max(w0, h0)), SW = Math.round(w0 * k / 2) * 2, SH = Math.round(h0 * k / 2) * 2, W = tall ? TW : SW, H = tall ? TH : SH;
+      const bitrate = Math.round(Math.max(tall ? 6e6 : 3e6, Math.min(1e7, blob.size * 8 / total * 1.6)));
+      // 聲音原封不動搬過去；格式搬不過去就只留畫面。慢動作的聲音對不上，所以不放聲音
+      const track = slow ? null : await input.getPrimaryAudioTrack(), ac = track && await track.getCodec() === 'aac' && await track.getDecoderConfig(); out = await writer(M, W, H, bitrate, ac); const { c, au } = out, as = au && new M.EncodedPacketSink(track);
+      const mine = s.shots.filter(q => q.l && s.view && (!want || want(q))).sort((x, y) => x.t - y.t), makes = mine.filter(q => q.m).map(q => ({ q, h: hit(q) })), draw = line ? mine : [], frames = new M.VideoSampleSink(vt), at0 = slow ? makes.map(o => o.h) : [], fps = slow ? (await vt.computePacketStats(90)).averagePacketRate : 30, speed = fps > 100 ? .25 : fps > 45 ? .4 : .5;
+      const pair = [0, 1].map(() => { const v = document.createElement('canvas'); v.width = SW; v.height = SH; return v.getContext('2d', { alpha: false }); }), T = segs.map(([a, b]) => warp(a, b, at0, speed)), sum = T.reduce((x, f) => x + f.total, 0);
       let base = 0, last = -1, aEnd = 0, meta = ac && { decoderConfig: ac };
-      for (const [a, b] of segs) {
-        let pk = as ? await as.getPacket(a) || await as.getFirstPacket() : null;
+      for (const [n, [a, b]] of segs.entries()) {
+        const U = T[n], cam = tall && camera(s, mine, a, b, asp), hot = fx ? makes.filter(o => o.h > a && o.h < b).map(o => ({ ...o, u: base + U(o.h - a) })) : []; let pk = as ? await as.getPacket(a) || await as.getFirstPacket() : null, held = null;
         const sound = async to => { while (pk && pk.timestamp < to) { const t = base + pk.timestamp - a; if (t >= aEnd - .001) { const u = Math.max(t, aEnd); await au.add(pk.clone({ timestamp: u }), meta); meta = undefined; aEnd = u + pk.duration; } pk = await as.getNextPacket(pk); } };
+        const emit = async (A, t, u, d) => {
+          if (stop()) throw new Error('stop'); if (u <= last) return; const v = cam ? cam(t) : { x: 0, y: 0, W, H }, box = [Math.max(0, v.x), Math.max(0, v.y), Math.min(W, v.W), Math.min(H, v.H)], i = draw.findLastIndex(q => q.t <= t), z = tall ? 1.8 : W / 800;
+          if (v.band) blur(c, A.canvas, SW, SH); c.drawImage(A.canvas, v.x, v.y, v.W, v.H);
+          for (const o of hot) if (u >= o.u && u < o.u + Fx.LIFE) Fx.draw(fx, c, v.x + (s.view.cx + (o.q.o?.[0] || 0)) * v.W, v.y + (s.view.cy + (o.q.o?.[1] || 0)) * v.H, s.view.r * v.W, u - o.u, Math.round(o.q.t * 10), box);
+          if (i >= 0 && t < draw[i].t + AFTER) { c.save(); c.beginPath(); c.rect(...box); c.clip(); c.scale(z, z); drawTrail(c, trail(s.view, draw[i], t, v.x / z, v.y / z, v.W / z, v.H / z)); c.restore(); }
+          await out.add(u, d); last = u; on(Math.min(1, u / sum));
+        };
+        // 這一格停留到下一格為止。放慢時同一格多畫幾次，彈道線和特效才會照樣順
+        const step = async (t, u) => { const m = held.d * 1.6 < u - held.u ? Math.max(1, Math.round((u - held.u) * 30)) : 1, d = (u - held.u) / m; for (let j = 0; j < m; j++) await emit(held.g, held.t + (t - held.t) * j / m, held.u + d * j, d); };
         for await (const f of frames.samples(a, b)) {
-          try {
-            if (stop()) throw new Error('stop'); const t = f.timestamp, u = base + Math.max(0, t - a); if (u <= last) continue;
-            f.draw(c, 0, 0, W, H);
-            const i = draw.findLastIndex(q => q.t <= t); if (i >= 0 && t < draw[i].t + AFTER) { c.save(); c.scale(z, z); drawTrail(c, trail(s.view, draw[i], t, 0, 0, W / z, H / z)); c.restore(); }
-            await src.add(u, Math.min(f.duration || 1 / 30, Math.max(.001, b - t))); last = u; await sound(Math.min(t, b)); on(Math.min(1, u / sum));
-          } finally { f.close(); }
+          try { const g = pair[held?.g === pair[0] ? 1 : 0], t = Math.max(a, f.timestamp), u = base + U(t - a); if (held && u <= held.u) continue; f.draw(g, 0, 0, SW, SH); if (held) await step(t, u); held = { g, t, u, d: f.duration || 1 / 30 }; await sound(Math.min(t, b)); } finally { f.close(); }
         }
-        await sound(b); base += b - a;
+        if (held) await emit(held.g, held.t, held.u, Math.max(.001, Math.min(held.d, base + U.total - held.u)));
+        await sound(b); base += U.total;
       }
-      await out.finalize(); on(1); const type = mp4 ? 'video/mp4' : 'video/webm';
-      return mp4 ? keep.blob(type) : new Blob([target.buffer], { type });
-    } catch (e) { if (out && /pending|started/.test(out.state)) await out.cancel().catch(() => {}); throw e; }
+      const o = await out.done(); on(1); return o;
+    } catch (e) { await out?.cancel(); throw e; }
     finally { input.dispose?.(); }
   }
-  return { ok: () => !!(self.VideoEncoder && self.VideoDecoder && self.VideoFrame), load, cuts, trail, make, AFTER };
+  return { ok: () => !!(self.VideoEncoder && self.VideoDecoder && self.VideoFrame), load, cuts, trail, arc, hit, at, local, make, writer, sink, blur, tallView, AFTER, TALL: [TW, TH] };
 })();
