@@ -92,8 +92,11 @@ const Clips = (() => {
       if (Clips.lost(id)) { const k = await tx('readonly', s => s.getAllKeys(range(id))).catch(() => []) || [], all = a.map((b, i) => [k[i], b]); for (const q of mem) if (q[0].startsWith(id + ':')) all.push(q); a = all.sort((x, y) => x[0] < y[0] ? -1 : 1).map(q => q[1]); }
       return a.length ? new Blob(a, { type: a[0].type })  : null;
     },
+    // 刪過空白片段的影片：留下來的是原本的哪幾段。和影片一起換，才不會對不上
+    cut: id => tx('readonly', s => s.get('c' + own(id))).then(v => v || null).catch(() => null),
+    swap: (id, blob, segs) => tx('readwrite', s => { id = own(id); s.delete(range(id)); s.put(segs, 'c' + id); return s.put(blob, id + ':00000'); }),
     has: async id => Clips.lost(id) || (await tx('readonly', s => s.count(range(own(id)))).catch(() => 0)) > 0,
-    remove: id => { for (const k of mem.keys()) if (k.startsWith(id + ':')) mem.delete(k); return tx('readwrite', s => { s.delete('t' + id); s.delete(IDBKeyRange.bound('t' + id + '~', 't' + id + '~\uffff')); return s.delete(range(id)); }).catch(() => {}); },
+    remove: id => { for (const k of mem.keys()) if (k.startsWith(id + ':')) mem.delete(k); return tx('readwrite', s => { s.delete('t' + id); s.delete('c' + id); s.delete(IDBKeyRange.bound('t' + id + '~', 't' + id + '~\uffff')); return s.delete(range(id)); }).catch(() => {}); },
     clear: () => tx('readwrite', s => { s.delete(IDBKeyRange.upperBound('tcard-', true)); return s.delete(IDBKeyRange.lowerBound('tcard-\uffff', true)); }), // 球員卡的照片（tcard-…）留著
   };
 })();

@@ -172,7 +172,7 @@ const views = {
     ${G ? '' : movesHTML(s, B, runs)}
     ${Duo.line(s)}
     <section id="cl" class="sec" hidden><h2>${_('Replays', '回放')}</h2><div class="clips"></div></section>
-    <section id="vd" class="sec" hidden><h2>${_('Video', '影片')}</h2><p class="mut" id="vT" style="margin-bottom:12px"></p><div class="acts" style="margin:0"><button class="pri" id="vS">${_('Save or send video', '儲存或傳送影片')}</button><button id="vA">${_('Analyse again', '重新分析')}</button></div></section>
+    <section id="vd" class="sec" hidden><h2>${_('Video', '影片')}</h2><p class="mut" id="vT" style="margin-bottom:12px"></p><div class="acts" style="margin:0"><button class="pri" id="vS">${_('Save or send video', '儲存或傳送影片')}</button><button id="vC" hidden>${_('Delete empty parts', '刪空白片段')}</button><button id="vA">${_('Analyse again', '重新分析')}</button></div></section>
     ${tiles.length ? `<section class="sec"><h2>${_('Shooting form, average', '投籃姿勢（平均）')}</h2><div class="tiles">${tiles.map(t => `<div>${t[0]}<b class="num">${t[1]}<small> ${t[2]}</small></b>${t[3]}</div>`).join('')}</div><p class="mut sm" style="margin-top:14px">${s.duo ? _('Estimated from video, so compare against yourself.', '從影片推估，適合跟自己比較。') : _('Estimated from one camera, so compare against yourself. Knee and elbow are the least exact.', '從單一鏡頭推估，適合跟自己比較。屈膝和手肘的誤差最大。')}</p></section>` : ''}
     <div class="two">${R.length ? `<section class="sec"><h2>${_('Release time, average ', '出手時間，平均 ')}${mean(R.map(r => r.v)).toFixed(2)}${_(' s', ' 秒')}</h2>${barsSVG(R, { unit: _(' s', ' 秒'), fix: 2 })}<p class="mut sm">${_('Seconds from the ball’s lowest point to release, by shot number.', '從球在最低點舉起到離手的秒數。橫軸是第幾球。')}</p></section>` : ''}
     ${arcsSVG(sh) ? `<section class="sec"><h2>${_('Ball paths', '投籃軌跡')}</h2>${arcsSVG(sh)}<div class="key"><span><i style="background:#ff2b2b"></i>${_('Make, solid', '命中（實線）')}</span><span><i style="background:#ff9a9a"></i>${_('Miss, dashed', '沒進（虛線）')}</span></div></section>` : ''}</div>
@@ -214,7 +214,9 @@ async function videoBox(s) {
   const box = $('#vd'), blob = await Clips.get(s.id); if (!blob || !box?.isConnected) return; const mb = blob.size / 1e6, type = (blob.type || 'video/mp4').split(';')[0], p = n => String(n).padStart(2, '0'), d = new Date(s.start);
   const f = new File([blob], `hothand-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.${/webm/.test(type) ? 'webm' : /quicktime/.test(type) ? 'mov' : 'mp4'}`, { type });
   $('#vT').textContent = [dur(s.secs), `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`, s.q != null && _(`Live analysis missed ${(s.q * 100).toFixed(1)}% of frames`, `現場分析漏掉 ${(s.q * 100).toFixed(1)}% 的畫面`)].filter(Boolean).join(' · '); box.hidden = false;
-  $('#vS').onclick = () => saveVideo(s, f);
+  const cut = await Clips.cut(s.id), S = Film.local(s, cut); if (!box.isConnected) return; $('#vS').onclick = () => saveVideo(S, f);
+  if (cut) $('#vT').textContent += _(` · Empty parts deleted, ${clock(S.secs)} left`, ` · 已刪空白片段，剩 ${clock(S.secs)}`);
+  const cutter = $('#vC'); cutter.hidden = !!s.base || !Film.ok() || !s.shots.length || !s.view || Clips.lost(s.id) || !Trim.gaps(S.shots, S.secs).length; cutter.onclick = () => trimVideo(s, S, f, cut);
   if (s.base) $('#vA').hidden = true; else $('#vA').onclick = () => Live.file(f, s);
 }
 
@@ -256,35 +258,65 @@ async function playFinale(d) {
   try { const f = await Finale.open(d); if (gone) return f.st.free(); film = f; if (ac) film.score = await Finale.score(f.pl).catch(() => null); if (gone) return; fit(1); Finale.show(film, 0, cv.getContext('2d', { alpha: false })); $('#fw').remove(); if (film.score) label(); if (!document.hidden) run(); }
   catch (e) { console.warn('finale', e); if (!gone) { close(); toast(_('The finale couldn’t be loaded. Check your connection and try again.', '結束動畫載入失敗，請確認網路後再試一次。')); } }
 }
-// 儲存影片：先選要哪些球、要不要彈道線
+// 儲存影片：先選要哪些球，再選彈道線、慢動作、特效和尺寸
 function saveVideo(s, f) {
-  const d = $('#dlg'), sh = s.shots, can = Film.ok(), lines = can && !!s.view && sh.some(q => q.l), len = w => Film.cuts(sh, w, s.secs || Infinity).reduce((x, q) => x + q[1] - q[0], 0);
-  const K = { full: [_('Full video', '整段影片'), null], all: [_('Every shot', '每一球'), () => true], in: [_('Makes only', '只有進的'), q => q.m], out: [_('Misses only', '只有沒進的'), q => !q.m] }, N = k => sh.filter(K[k][1]).length, off = k => k !== 'full' && (!can || !N(k));
-  const was = Store.cfg.save || {}; let k = K[was.k] && !off(was.k) ? was.k : 'full', line = lines && !!was.line, url = null, job = null;
+  const d = $('#dlg'), sh = s.shots, can = Film.ok(), path = q => !!s.view && !!q.l, len = w => Film.cuts(sh, w, s.secs || Infinity).reduce((x, q) => x + q[1] - q[0], 0), piled = can ? Stack.pick(s).length : 0;
+  const K = { full: [_('Full video', '整段影片'), null], all: [_('Every shot', '每一球'), () => true], in: [_('Makes only', '只有進的'), q => q.m], out: [_('Misses only', '只有沒進的'), q => !q.m], pile: [_('Makes in one picture', '進球疊在一起'), q => q.m] }, N = k => k === 'pile' ? piled : sh.filter(K[k][1]).length, off = k => k !== 'full' && (!can || N(k) < (k === 'pile' ? 2 : 1));
+  const was = Store.cfg.save || {}, o = { line: was.line ? 1 : 0, slow: was.slow ? 1 : 0, fx: ['fire', 'bolt'].includes(was.fx) ? was.fx : '', tall: was.tall ? 1 : 0 }; let k = K[was.k] && !off(was.k) ? was.k : 'full', url = null, job = null;
   const free = () => { if (url) URL.revokeObjectURL(url); url = null; }; d.onclose = () => { d.onclose = null; if (job) job.stop = true; job = null; free(); d.innerHTML = ''; };
+  // 這次用得上的選項：沒有軌跡就不能畫線；沒有進球就沒有慢動作和特效
+  const has = () => { const a = sh.filter(K[k][1] || (() => true)), l = can && a.some(path), m = can && a.some(q => q.m && path(q)); return { line: l, slow: m, fx: m, tall: can }; };
+  const real = () => { const c = has(), r = {}; for (const i in o) r[i] = c[i] ? o[i] : i === 'fx' ? '' : 0; return r; };
   const pick = () => {
-    const now = k === 'full' && !line; free();
-    d.innerHTML = `<h2>${_('Save video', '儲存影片')}</h2><div class="kinds" id="kk" role="group" aria-label="${_('Which shots', '要存哪些球')}">${Object.keys(K).map(i => `<button data-v="${i}" aria-pressed="${i === k}" ${off(i) ? 'disabled' : ''}><b>${K[i][0]}</b><small>${i === 'full' ? dur(s.secs) : N(i) ? `${shotsN(N(i))} · ${dur(len(K[i][1]))}` : shotsN(0)}</small></button>`).join('')}</div>
-    <h3 style="margin:20px 0 10px;font-size:16px">${_('Ball path line', '彈道線')}</h3>${lines ? seg('kl', [['0', _('Without line', '沒有彈道線')], ['1', _('With line', '有彈道線')]], line ? '1' : '0') : `<p class="mut sm">${can ? _('No ball paths were recorded in this workout.', '這次練習沒有記到彈道。') : _('This browser can only save the full video. Update iOS or your browser to cut clips and add the line.', '這個瀏覽器只能存整段影片。更新 iOS 或瀏覽器後，就能剪片和加彈道線。')}</p>`}
+    const c = has(), r = real(), now = k === 'full' && !r.line && !r.slow && !r.fx && !r.tall, row = (i, name, list) => c[i] ? `<span>${name}</span>${seg('k-' + i, list, String(r[i]))}` : '', yes = [['0', _('Off', '沒有')], ['1', _('On', '有')]]; free();
+    d.innerHTML = `<h2>${_('Save video', '儲存影片')}</h2><div class="kinds" id="kk" role="group" aria-label="${_('Which shots', '要存哪些球')}">${Object.keys(K).map(i => `<button data-v="${i}" aria-pressed="${i === k}" ${off(i) ? 'disabled' : ''} ${i === 'pile' ? 'style="grid-column:1/-1"' : ''}><b>${K[i][0]}</b><small>${i === 'full' ? dur(s.secs) : i === 'pile' ? off(i) ? _('Needs 2 or more makes with a ball path', '要有 2 顆以上記到軌跡的進球') : _(`${shotsN(N(i))} fly to the hoop at the same time`, `${N(i)} 球同時飛向籃框`) : N(i) ? `${shotsN(N(i))} · ${dur(len(K[i][1]))}` : shotsN(0)}</small></button>`).join('')}</div>
+    ${can ? `<div class="opts">${row('line', _('Ball path', '彈道線'), yes)}${row('slow', _('Slow motion on makes', '進球慢動作'), yes)}${row('fx', _('Make effect', '進球特效'), [['', _('Off', '沒有')], ['fire', _('Fire', '火焰')], ['bolt', _('Lightning', '閃電')]])}${row('tall', _('Size', '尺寸'), [['0', _('Original', '原本')], ['1', _('Stories 9:16', '限時動態')]])}</div>${r.slow && k !== 'pile' ? `<p class="mut sm" style="margin-top:10px">${_('Slow motion videos have no sound.', '有慢動作的影片不會有聲音。')}</p>` : ''}` : `<p class="mut sm" style="margin-top:16px">${_('This browser can only save the full video. Update iOS or your browser to cut clips and add effects.', '這個瀏覽器只能存整段影片。更新 iOS 或瀏覽器後，就能剪片和加效果。')}</p>`}
     <div class="acts"><button class="pri" id="kg">${now ? _('Save or send', '儲存或傳送') : _('Make video', '製作影片')}</button><button id="kx">${_('Cancel', '取消')}</button></div>`;
-    onSeg('kk', v => { k = v; pick(); }); onSeg('kl', v => { line = v === '1'; pick(); }); $('#kx').onclick = () => d.close();
-    $('#kg').onclick = () => { Store.cfg.save = { k, line: line ? 1 : 0 }; Store.saveCfg(); now ? sendFile(f) : build(); };
+    onSeg('kk', v => { if (off(v)) return; k = v; pick(); }); for (const i of ['line', 'slow', 'tall']) onSeg('k-' + i, v => { o[i] = +v; pick(); }); onSeg('k-fx', v => { o.fx = v; pick(); }); $('#kx').onclick = () => d.close();
+    $('#kg').onclick = () => { Store.cfg.save = { k, ...o }; Store.saveCfg(); now ? sendFile(f) : build(r); };
   };
-  const build = async () => {
-    const me = job = { stop: false }; let wake = null, pc = -1;
-    d.innerHTML = `<h2>${_('Making your video…', '影片製作中…')}</h2><div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="${_('Progress', '進度')}"><i></i></div><p class="mut" id="kp">0%</p><p class="mut sm" style="margin-top:8px">${_('Keep this page open until it’s done.', '完成前請不要離開這個畫面。')}</p><div class="acts"><button id="kx">${_('Cancel', '取消')}</button></div>`;
-    $('#kx').onclick = () => { me.stop = true; job = null; pick(); };
-    navigator.wakeLock?.request('screen').then(w => { if (job === me) wake = w; else w.release(); }).catch(() => {});
+  const build = async r => {
+    const me = job = { stop: false }, bar = working(d, _('Making your video…', '影片製作中…'), () => { me.stop = true; job = null; pick(); }), wake = awake(() => job === me);
     try {
-      const b = await Film.make(f, s, { want: K[k][1], line, stop: () => me.stop, on: p => { const n = Math.floor(p * 100); if (job !== me || n === pc) return; pc = n; $('.prog i', d).style.width = n + '%'; $('.prog', d).setAttribute('aria-valuenow', n); $('#kp').textContent = n + '%'; } });
-      if (job !== me) return; job = null; const o = new File([b], f.name.replace(/\.\w+$/, '') + { full: '', all: '-shots', in: '-makes', out: '-misses' }[k] + (line ? '-line' : '') + (/webm/.test(b.type) ? '.webm' : '.mp4'), { type: b.type }), mb = b.size / 1e6; url = URL.createObjectURL(o);
-      d.innerHTML = `<h2>${_('Your video is ready', '影片做好了')}</h2><video class="done" src="${url}" controls playsinline muted loop></video><p class="mut sm" style="margin-top:10px">${[K[k][0], line ? _('With line', '有彈道線') : _('Without line', '沒有彈道線'), `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`].join(' · ')}</p><div class="acts"><button class="pri" id="kg">${_('Save or send', '儲存或傳送')}</button><button id="kb">${_('Make another', '再做一支')}</button><button id="kx">${_('Close', '關閉')}</button></div>`;
-      $('#kg').onclick = () => sendFile(o); $('#kb').onclick = pick; $('#kx').onclick = () => d.close();
+      const b = await (k === 'pile' ? Stack : Film).make(f, s, { want: K[k][1], ...r, stop: () => me.stop, on: p => { if (job === me) bar(p); } });
+      if (job !== me) return; job = null; const tag = [{ full: '', all: 'shots', in: 'makes', out: 'misses', pile: 'stack' }[k], r.line && 'line', r.slow && 'slow', r.fx, r.tall && 'story'].filter(Boolean).map(x => '-' + x).join(''), g = new File([b], f.name.replace(/\.\w+$/, '') + tag + (/webm/.test(b.type) ? '.webm' : '.mp4'), { type: b.type }), mb = b.size / 1e6; url = URL.createObjectURL(g);
+      d.innerHTML = `<h2>${_('Your video is ready', '影片做好了')}</h2><video class="done" src="${url}" controls playsinline muted loop></video><p class="mut sm" style="margin-top:10px">${[K[k][0], r.line && _('Ball path', '彈道線'), r.slow && _('Slow motion', '慢動作'), r.fx && (r.fx === 'fire' ? _('Fire', '火焰') : _('Lightning', '閃電')), r.tall && _('Stories 9:16', '限時動態'), `${mb < 10 ? mb.toFixed(1) : Math.round(mb)} MB`].filter(Boolean).join(' · ')}</p><div class="acts"><button class="pri" id="kg">${_('Save or send', '儲存或傳送')}</button><button id="kb">${_('Make another', '再做一支')}</button><button id="kx">${_('Close', '關閉')}</button></div>`;
+      $('#kg').onclick = () => sendFile(g); $('#kb').onclick = pick; $('#kx').onclick = () => d.close();
     } catch (e) {
-      if (job !== me) return; job = null; console.warn('film', e); pick(); toast(_('The video couldn’t be made. Keep the page open and try again, or save the full video without the line.', '影片沒有做成。請停在這個畫面再試一次，或先存沒有彈道線的整段影片。'));
-    } finally { wake?.release?.(); }
+      if (job !== me) return; job = null; console.warn('film', e); pick(); toast(_('The video couldn’t be made. Keep the page open and try again, or save the full video without effects.', '影片沒有做成。請停在這個畫面再試一次，或先存沒有效果的整段影片。'));
+    } finally { wake(); }
   };
   pick(); d.showModal(); d.scrollTop = 0; if (can) Film.load().catch(() => {});
+}
+// 製作中的畫面，回傳更新進度的函數
+function working(d, title, cancel) {
+  let pc = -1; d.innerHTML = `<h2>${title}</h2><div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="${_('Progress', '進度')}"><i></i></div><p class="mut" id="kp">0%</p><p class="mut sm" style="margin-top:8px">${_('Keep this page open until it’s done.', '完成前請不要離開這個畫面。')}</p><div class="acts"><button id="kx">${_('Cancel', '取消')}</button></div>`; $('#kx').onclick = cancel;
+  return p => { const n = Math.floor(p * 100); if (n === pc || !$('#kp')) return; pc = n; $('.prog i', d).style.width = n + '%'; $('.prog', d).setAttribute('aria-valuenow', n); $('#kp').textContent = n + '%'; };
+}
+// 螢幕保持亮著，回傳關掉的函數
+function awake(still) { let w = null; navigator.wakeLock?.request('screen').then(q => { if (still()) w = q; else q.release(); }).catch(() => {}); return () => w?.release?.(); }
+// 刪空白片段：先檢查有沒有漏掉的球，讓使用者看過、選好才刪。s 是原本的紀錄，S 的時間對得上現在的影片
+async function trimVideo(s, S, f, was) {
+  const d = $('#dlg'); let job = { stop: false }, url = null; const me = job, wake = awake(() => job === me), size = n => `${n < 1e7 ? (n / 1e6).toFixed(1) : Math.round(n / 1e6)} MB`;
+  d.onclose = () => { d.onclose = null; if (job) job.stop = true; job = null; if (url) URL.revokeObjectURL(url); d.innerHTML = ''; }; const fail = e => { if (!job) return; console.warn('trim', e); d.close(); toast(e.message === 'none' ? _('No empty parts long enough to delete.', '沒有夠長的空白片段可以刪。') : e.message === 'keys' ? _('This video can’t be cut in those places, so nothing was deleted.', '這支影片在那些地方剪不開，所以沒有刪掉任何東西。') : _('The empty parts couldn’t be deleted. Your video is unchanged.', '空白片段沒有刪成，影片維持原樣。')); };
+  const bar = working(d, _('Looking for empty parts…', '正在找空白片段…'), () => d.close()); d.showModal();
+  try {
+    const total = await Trim.length(f), all = Trim.gaps(S.shots, total); if (!all.length) throw new Error('none'); const list = await Trim.scan(f, S, all, { on: bar, stop: () => me.stop }), hot = list.map(g => g[2]); if (job !== me) return; const del = list.map((g, i) => hot[i] == null); url = URL.createObjectURL(f);
+    d.innerHTML = `<h2>${_('Delete empty parts', '刪空白片段')}</h2><p style="margin-top:8px">${_('Ticked parts will be deleted from the video. Your stats don’t change.', '打勾的片段會從影片刪掉，數據不會變。')}</p>${hot.some(t => t != null) ? `<p class="warn" style="margin:12px 0 0">${_('Something moved near the hoop in some parts. It may be a shot that wasn’t counted, so they’re kept unless you tick them.', '有些片段的籃框附近有動靜，可能是沒算到的球，所以先幫你留著。確定不要再打勾。')}</p>` : ''}<video class="done" id="tv" playsinline muted controls preload="metadata" src="${url}#t=${list[0][0]}" style="max-height:30dvh"></video>
+    <ul class="gaps">${list.map(([a, b], i) => `<li><input type="checkbox" id="g${i}" data-i="${i}" ${del[i] ? 'checked' : ''}><label for="g${i}" style="display:block"><b>${clock(a)}–${clock(b)}</b><small class="mut">${dur(b - a)}${hot[i] != null ? _(' · Movement near the hoop', ' · 籃框附近有動靜') : ''}</small></label><button data-p="${i}">${_('Watch', '看一下')}</button></li>`).join('')}</ul><p class="mut sm" id="tn" style="margin-top:12px" aria-live="polite"></p><div class="acts"><button class="pri" id="tg"></button><button id="kx">${_('Cancel', '取消')}</button></div>`;
+    const v = $('#tv'); let end = 0; v.ontimeupdate = () => { if (end && v.currentTime >= end) { v.pause(); end = 0; } }; const go = $('#tg');
+    const sum = () => { const n = del.filter(Boolean).length, t = list.reduce((x, g, i) => x + (del[i] ? g[1] - g[0] : 0), 0); delete go.dataset.s; go.disabled = !n; go.textContent = _(`Delete ${n} part${n === 1 ? '' : 's'}`, `刪掉 ${n} 段`); $('#tn').textContent = n ? _(`About ${size(f.size * t / total)} of ${size(f.size)} freed. Deleted parts can’t be brought back.`, `${size(f.size)} 大約可以省下 ${size(f.size * t / total)}。刪掉的片段救不回來。`) : _('Nothing is ticked.', '還沒有打勾的片段。'); };
+    $('.gaps', d).onclick = e => { const b = e.target.closest('[data-p]'); if (!b) return; const i = +b.dataset.p; v.currentTime = hot[i] != null ? Math.max(list[i][0], hot[i] - 1.5) : list[i][0]; end = list[i][1]; v.play().catch(() => {}); }; $('.gaps', d).onchange = e => { del[+e.target.dataset.i] = e.target.checked; sum(); };
+    $('#kx').onclick = () => d.close(); sum();
+    go.onclick = async () => {
+      if (!go.dataset.s) { go.dataset.s = 1; go.textContent = _('Tap again. This can’t be undone', '再按一次就刪掉，不能復原'); return; }
+      v.pause(); const bar = working(d, _('Deleting empty parts…', '正在刪空白片段…'), () => d.close());
+      try {
+        const o = await Trim.cut(f, Trim.flip(list.filter((g, i) => del[i]), total), { on: bar, stop: () => me.stop }); if (job !== me) return;
+        if (o.blob.size > f.size * .97) throw new Error('keys'); $('#kx').disabled = true; await Clips.swap(s.id, o.blob, Trim.back(was, o.segs)); d.close(); toast(_(`Done. The video went from ${size(f.size)} to ${size(o.blob.size)}.`, `刪好了，影片從 ${size(f.size)} 變成 ${size(o.blob.size)}。`)); route();
+      } catch (e) { fail(e); }
+    };
+  } catch (e) { fail(e); } finally { wake(); }
 }
 
 function editShot(s, i, done, demo) {
@@ -307,7 +339,7 @@ function editSess(s, done) {
 // 逐球回放：影片上疊軌跡
 async function play(s, list) {
   const blob = await Clips.get(s.id); if (!blob) return toast(_('This video isn’t on this device.', '這台裝置上沒有這次的錄影。'));
-  const d = $('#player'), url = URL.createObjectURL(blob); let k = 0, slow = false, live = true;
+  s = Film.local(s, await Clips.cut(s.id)); const d = $('#player'), url = URL.createObjectURL(blob); let k = 0, slow = false, live = true;
   d.innerHTML = `<div class="pv"><video playsinline muted></video><canvas></canvas></div><p id="v5" style="padding:12px 16px 6px"></p><div class="ctl"><button id="v1">${_('Previous', '上一球')}</button><button id="v2">${_('Next', '下一球')}</button><button id="v3">${_('Slow motion', '慢動作')}</button><button id="v4">${_('Close', '關閉')}</button></div>`;
   const v = $('video', d), cv = $('canvas', d); v.src = url; d.showModal();
   await new Promise(r => { v.onloadedmetadata = r; v.onerror = r; });
