@@ -11,8 +11,11 @@ const Flag = (() => {
     for (const k of KEYS) { if (val(q, k) !== old[k]) { hit = true; if (!(k in was)) was[k] = old[k]; } if (k in was && was[k] === val(q, k)) delete was[k]; }
     if (KEYS.some(k => k in was)) { was.c ??= old.c; q.was = was; } else delete q.was; if (hit) delete q.rp; return hit;
   }
-  const items = s => [...s.shots.filter(q => q.was), ...(s.not || [])].sort((a, b) => a.t - b.t), todo = s => items(s).filter(q => !q.rp);
+  const items = s => [...s.shots.filter(q => q.was), ...(s.not || [])].sort((a, b) => a.t - b.t);
   const can = s => s.src !== 'manual' && Film.ok();
+  // 刪過空白片段的影片比較短，紀錄上的時間還是原本的。cut 是留下來的那幾段 [原本開始, 原本結束]。回傳這一球在影片上的時間，和那一段在影片上的頭尾；那幾秒已經刪掉就是 null
+  const cutOf = async s => await Clips.cut?.(s.id) || null;
+  function place(q, cut) { if (!cut) return [q.t, 0, Infinity]; let u = 0; for (const [a, b] of cut) { if (q.t >= a && q.t <= b) return [u + q.t - a, u, u + b - a]; u += b - a; } return null; }
 
   // ---- 畫面上的說明 ----
   const no = (s, q) => q.no ?? s.shots.indexOf(q) + 1, name = (s, q) => _('Shot ' + no(s, q), `第 ${no(s, q)} 球`);
@@ -37,17 +40,18 @@ const Flag = (() => {
   }
 
   // 做短片：每一球先放一張寫著答案的卡片，再放那幾秒的原始畫面。不放聲音，旁邊的人講話不會被傳出去
-  async function make(blob, s, list, { on = () => {}, stop = () => false } = {}) {
+  async function make(blob, s, list, { cut, on = () => {}, stop = () => false } = {}) {
     const [M] = await Promise.all([Film.load(), qrLib()]), input = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS }); let out = null;
     try {
       const vt = await input.getPrimaryVideoTrack(); if (!vt || !await vt.canDecode()) throw new Error('decode'); const total = await vt.computeDuration();
-      const segs = list.map(q => [q, Math.max(0, q.t - BEFORE), Math.min(total, q.t + AFTER)]).filter(g => g[2] - g[1] > 1); if (!segs.length) throw new Error('empty'); const sum = segs.reduce((x, g) => x + g[2] - g[1] + CARD, 0);
+      const segs = list.map(q => { const p = place(q, cut); return p && [q, Math.max(p[1], p[0] - BEFORE), Math.min(total, p[2], p[0] + AFTER), p[0]]; }).filter(g => g && g[2] - g[1] > 1); // 不跨過剪掉的地方，畫面才是連續的
+      if (!segs.length) throw new Error('empty'); const sum = segs.reduce((x, g) => x + g[2] - g[1] + CARD, 0);
       const w0 = await vt.getDisplayWidth(), h0 = await vt.getDisplayHeight(), k = Math.min(1, 1280 / Math.max(w0, h0)), W = Math.round(w0 * k / 2) * 2, H = Math.round(h0 * k / 2) * 2, bitrate = Math.round(Math.min(5e6, SIZE * 8 / sum));
       const codec = await M.getFirstEncodableVideoCodec(['avc', 'vp9', 'vp8'], { width: W, height: H, bitrate }); if (!codec) throw new Error('encode'); const mp4 = codec === 'avc', target = new M.BufferTarget();
       out = new M.Output({ format: mp4 ? new M.Mp4OutputFormat({ fastStart: 'in-memory' }) : new M.WebMOutputFormat(), target }); const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d', { alpha: false }), src = new M.CanvasSource(cv, { codec, bitrate, keyFrameInterval: 2 }); out.addVideoTrack(src); await out.start();
       const frames = new M.VideoSampleSink(vt); let base = 0;
-      for (const [q, a, b] of segs) {
-        card(c, W, H, JSON.stringify(facts(s, q, q.t - a, b - a)), name(s, q), [diff(s, q)]); for (let i = 0; i < 10; i++) await src.add(base + i * CARD / 10, CARD / 10, { keyFrame: !i }); base += CARD; let last = -1;
+      for (const [q, a, b, t] of segs) {
+        card(c, W, H, JSON.stringify(facts(s, q, t - a, b - a)), name(s, q), [diff(s, q)]); for (let i = 0; i < 10; i++) await src.add(base + i * CARD / 10, CARD / 10, { keyFrame: !i }); base += CARD; let last = -1;
         for await (const f of frames.samples(a, b)) try {
           if (stop()) throw new Error('stop'); const u = Math.max(0, f.timestamp - a); if (u <= last) continue; f.draw(c, 0, 0, W, H); await src.add(base + u, Math.max(.001, Math.min(f.duration || 1 / 30, b - a - u)), { keyFrame: last < 0 }); last = u; on(Math.min(1, (base + u) / sum));
         } finally { f.close(); }
@@ -70,7 +74,7 @@ const Flag = (() => {
   function ask(S, q, done, edit) {
     const d = box(), i = S.shots.indexOf(q); d.innerHTML = `<h2>${_('What was wrong with this shot?', '這一球哪裡判錯了？')}</h2><p class="mut" style="margin-top:6px">${_('It was called a ' + (q.m ? 'make' : 'miss') + '.', `現在記成${mm(q.m)}。`)}</p><div class="kinds"><button data-k="m"><b>${q.m ? _('It missed', '其實沒進') : _('It went in', '其實有進')}</b></button><button data-k="not"><b>${_('Not a shot', '這不是投籃')}</b></button><button data-k="more" style="grid-column:1/-1"><b>${_('Something else', '其他地方')}</b><small>${_('Spot, dribbles or move', '投籃點、運球或動作')}</small></button></div>${acts(`<button id="gx">${_('Cancel', '取消')}</button>`)}`;
     d.querySelector('#gx').onclick = () => d.close(); d.querySelector('.kinds').onclick = e => {
-      const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return; if (k === 'more') return edit(); const old = snap(q);
+      const k = e.target.closest('[data-k]')?.dataset.k; if (!k) return; if (k === 'more') return edit(); d.querySelector('.kinds').onclick = null; const old = snap(q);
       if (k === 'm') { q.m ^= 1; q.c = 1; if (q.m) delete q.i; note(q, old); done(); return build(S, [q], done); }
       const o = { ...q, no: i + 1 }; delete o.l; (S.not ||= []).push(o); if (S.shots.length > 1 || S.rec) S.shots.splice(i, 1); done(); build(S, [o], done);
     };
@@ -79,13 +83,14 @@ const Flag = (() => {
 
   let job = null;
   async function build(S, list, done) {
-    const d = box(), me = job = { stop: false }, more = list.length - MAX, use = list.slice(0, MAX); let url = null, pc = -1; const $ = q => d.querySelector(q);
+    const cut = await cutOf(S), left = list.filter(q => place(q, cut)); if (!left.length) { if (box().open) box().close(); return toast(_('Your fix is saved. The video of this shot was already deleted, so it can’t be reported.', '正確答案已經記好。這一球的影片已經刪掉了，所以不能回報。')); }
+    const d = box(), me = job = { stop: false }, more = left.length - MAX, use = left.slice(0, MAX); let url = null, pc = -1; const $ = q => d.querySelector(q);
     const off = () => { me.stop = true; if (job === me) job = null; if (url) URL.revokeObjectURL(url); url = null; }; d.onclose = () => { if (d.open) return; d.onclose = null; off(); d.innerHTML = ''; }; // 剛關掉又打開時，上一次的 close 會晚一點才到
     const rows = `<ul class="mut" style="margin:12px 0 0;padding-left:20px">${use.map(q => `<li>${h(name(S, q))}${_(` (${clock(q.t)}): `, `（${clock(q.t)}）：`)}${h(diff(S, q))}</li>`).join('')}</ul>`;
     d.innerHTML = `<h2>${_('Making the report…', '回報製作中…')}</h2>${rows}<div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-label="${_('Progress', '進度')}"><i></i></div><p class="mut" id="gp">0%</p>${acts(`<button id="gx">${_('Cancel', '取消')}</button>`)}`; $('#gx').onclick = () => d.close(); if (!d.open) d.showModal();
     try {
       const v = await Clips.get(S.id); if (job !== me) return; if (!v) throw new Error('none');
-      const b = await make(v, S, use, { stop: () => me.stop, on: p => { const n = Math.floor(p * 100); if (job !== me || n === pc) return; pc = n; $('.prog i').style.width = n + '%'; $('.prog').setAttribute('aria-valuenow', n); $('#gp').textContent = n + '%'; } }); if (job !== me) return;
+      const b = await make(v, S, use, { cut, stop: () => me.stop, on: p => { const n = Math.floor(p * 100); if (job !== me || n === pc) return; pc = n; $('.prog i').style.width = n + '%'; $('.prog').setAttribute('aria-valuenow', n); $('#gp').textContent = n + '%'; } }); if (job !== me) return;
       const p = n => String(n).padStart(2, '0'), t = new Date(), f = new File([b], `hothand-fix-${p(t.getMonth() + 1)}${p(t.getDate())}-${use.map(q => no(S, q)).join('-')}.${/webm/.test(b.type) ? 'webm' : 'mp4'}`, { type: b.type }), mb = b.size / 1e6; url = URL.createObjectURL(b);
       d.innerHTML = `<h2>${_('The report is ready', '回報做好了')}</h2><video class="done" src="${url}#t=1.1" controls playsinline muted></video>${rows}<p class="mut sm" style="margin-top:10px">${_(`${mb.toFixed(1)} MB. It holds only these seconds of video, what the app decided and your answer. No sound and no name.`, `${mb.toFixed(1)} MB。裡面只有這幾秒的影片、程式的判斷和你的答案，沒有聲音，也沒有名字。`)}${more > 0 ? _(` ${more} more can go in the next report.`, `還有 ${more} 球，下一次再傳。`) : ''}</p>${acts(`<button class="pri" id="gs">${_('Send', '傳出去')}</button><button id="gx">${_('Close', '關閉')}</button>`)}`;
       $('#gx').onclick = () => d.close(); $('#gs').onclick = async () => { const how = await send(f); if (!how) return; for (const q of use) q.rp = 1; done(); d.close(); toast(how === 'down' ? _('The clip was downloaded. Please send it to the person who makes this site.', '短片已經下載，請再把它傳給做這個網站的人。') : _('Thanks for the report.', '謝謝你的回報。')); };
@@ -95,10 +100,10 @@ const Flag = (() => {
   }
 
   // 練習頁上的一塊：改過、還沒回報的球一次傳
-  function panel(el, S, done) {
-    const all = items(S), a = todo(S); if (!el || !all.length || !can(S)) return; el.hidden = false; const n = a.length, u = k => _(`${k} shot${k === 1 ? '' : 's'}`, `${k} 球`);
+  async function panel(el, S, done) {
+    if (!el || !items(S).length || !can(S)) return; const cut = await cutOf(S), all = items(S).filter(q => place(q, cut)), a = all.filter(q => !q.rp); if (!all.length) return; el.hidden = false; const n = a.length, u = k => _(`${k} shot${k === 1 ? '' : 's'}`, `${k} 球`);
     el.innerHTML = `<h2>${_('Wrong calls', '判錯的球')}</h2><p class="mut" style="margin-bottom:12px">${n ? _(`You fixed ${u(n)}. Send those few seconds with the right answer to the person who makes this site, so the calls can be improved.`, `你改過 ${u(n)}。把那幾秒的影片和正確答案傳給做這個網站的人，用來把判斷調準。`) : _(`${u(all.length)} reported. Thanks.`, `已經回報 ${u(all.length)}，謝謝。`)}</p><div class="acts" style="margin:0"><button ${n ? 'class="pri" ' : ''}id="gb">${n ? _(`Report ${u(n)}`, `回報這 ${u(n)}`) : _('Send again', '再傳一次')}</button></div>`;
     el.querySelector('#gb').onclick = () => build(S, n ? a : all, done);
   }
-  return { note, snap, can, ask, build, panel, items, todo, make, facts };
+  return { note, snap, can, ask, build, panel, items, make, facts };
 })();
