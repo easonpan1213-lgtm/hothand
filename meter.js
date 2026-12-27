@@ -6,6 +6,10 @@ const Meter = (() => {
 
   // 影片裡有沒有得畫：要記到出手時球在哪裡
   const can = (s, q) => !!s.view && !!q.l?.length;
+  // 這一球是不是左手：上籃和拋投看得出是哪隻手，其他的看這個人設定的慣用手
+  const lefty = (s, q) => q.f != null ? !q.f : Store.cfg.players.find(p => p.id === (s.who ? s.who[q.u]?.p : s.player))?.hand === 'l';
+  // 軌跡常常在球離手一小段之後才開始，照剛出手的速度往回推 0.12 秒，才會貼著人而不是貼著球
+  const hands = l => { const i = Math.min(9, l.length - 3), d = l[i] - l[0]; return [1, 2].map(k => l[k] - (d > 0 ? (l[i + k] - l[k]) / d * 12 : 0)); };
   // 外形：往右上彎的弧，下面細、上面粗，頂端是圓的。中心線是一條曲線，高度當成 1，中間是 (0, 0)
   const LINE = [[-.132, .5], [-.233, .239], [-.204, -.111], [.14, -.425]], N = 32;
   const spot = u => { const w = 1 - u, k = [w * w * w, 3 * w * w * u, 3 * w * u * u, u * u * u], d = [-3 * w * w, 3 * w * w - 6 * w * u, 6 * w * u - 3 * u * u, 3 * u * u], S = (a, n) => a.reduce((x, v, i) => x + v * LINE[i][n], 0), tx = S(d, 0), ty = S(d, 1), L = Math.hypot(tx, ty) || 1; return { x: S(k, 0), y: S(k, 1), nx: -ty / L, ny: tx / L, r: .009 + .066 * u ** 1.15 }; };
@@ -21,9 +25,9 @@ const Meter = (() => {
   // now：影片時間。x0, y0, W, H：影片在畫布上的位置。box：看得到的範圍 [x, y, 寬, 高]
   function draw(c, s, q, now, x0, y0, W, H, box) {
     const t = now - q.t, L = lead(q); if (!can(s, q) || t < -L - .15 || t > AFTER) return;
-    const r = s.view.r * W / 100, bx = x0 + (s.view.cx + (q.o?.[0] || 0)) * W + q.l[1] * r, by = y0 + (s.view.cy + (q.o?.[1] || 0)) * H + q.l[2] * r, h = H * .22, half = h * .3, fits = x => x > box[0] + half && x < box[0] + box[2] - half;
-    let side = q.l[1] < -150 ? -1 : 1; if (!fits(bx + side * h * .55)) side = -side; // 平常放在右邊；籃框明顯在右邊時放左邊，才不會蓋到球的路線
-    const x = Math.max(box[0] + half, Math.min(box[0] + box[2] - half, bx + side * h * .55)), y = Math.max(box[1] + h * .6, Math.min(box[1] + box[3] - h * .6, by + h * .85));
+    const r = s.view.r * W / 100, [hx, hy] = hands(q.l), bx = x0 + (s.view.cx + (q.o?.[0] || 0)) * W + hx * r, by = y0 + (s.view.cy + (q.o?.[1] || 0)) * H + hy * r, h = H * .22, half = h * .3;
+    const side = lefty(s, q) ? 1 : -1; // 右手投籃放人的左邊，左手放右邊（Rick 指定），不看籃框在哪
+    const x = Math.max(box[0] + half, Math.min(box[0] + box[2] - half, bx + side * h * .65)), y = Math.max(box[1] + h * .6, Math.min(box[1] + box[3] - h * .6, by + h * .6));
     const end = stop(q), v = t < 0 ? end * clamp(1 + t / L) ** 1.25 : end, won = q.m && t >= 0, pop = won ? Math.exp(-t * 6) : 0, a = clamp((t + L + .15) / .12) * clamp((AFTER - t) / .3);
     c.save(); c.beginPath(); c.rect(...box); c.clip(); c.globalAlpha = a; c.translate(x, y); const z = h * (1 + pop * .14); c.scale(z, z);
     if (won) for (const [X, Y, R, k] of [[-.02, 0, .8, .22 + .3 * pop], [.13, -.4, .42, .4 + .6 * pop]]) { const g = c.createRadialGradient(X, Y, 0, X, Y, R); g.addColorStop(0, `rgba(60,255,90,${k})`); g.addColorStop(1, 'rgba(60,255,90,0)'); c.fillStyle = g; c.fillRect(X - R, Y - R, R * 2, R * 2); }
@@ -80,5 +84,5 @@ const Meter = (() => {
     };
     d.onclose = () => { d.onclose = null; ac.close(); d.innerHTML = ''; done?.(); }; await ui(); d.showModal();
   }
-  return { RATE, can, draw, sound, use, own, mode, choose };
+  return { RATE, can, lefty, draw, sound, use, own, mode, choose };
 })();
