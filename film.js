@@ -5,16 +5,21 @@ const Film = (() => {
   const landed = q => q.t + (q.l?.length ? q.l.at(-3) / 100 : 1.2);
 
   // 要留下哪幾段：前後重疊的接在一起；隔壁不要的那一球盡量不要入鏡
-  function cuts(shots, want, total = Infinity) {
+  function cuts(shots, want, total = Infinity, flow = null) {
     const a = [...shots].sort((x, y) => x.t - y.t), out = [];
     a.forEach((q, i) => {
       if (!want(q)) return; let s = q.t - BEFORE, e = q.t + AFTER; const p = a[i - 1], n = a[i + 1];
       if (p && !want(p)) s = Math.max(s, Math.min(landed(p) + .2, q.t - .4)); if (n && !want(n)) e = Math.min(e, Math.max(n.t - .5, landed(q) + .3));
       s = Math.max(0, s); e = Math.min(total, e); if (e - s < .2) return;
-      const l = out.at(-1); if (l && s <= l[1]) l[1] = Math.max(l[1], e); else out.push([s, e]);
+      const l = out.at(-1); if (l && (s <= l[1] || p && want(p) && flow?.(p, q))) l[1] = Math.max(l[1], e); else out.push([s, e]);
     });
     return out;
   }
+
+  // 連續進球：中間沒有別的球（多人練習要連別人的球一起看），就保留原本的畫面不剪開。隔超過一分鐘當成休息，還是剪
+  const REST = 60;
+  function flow(s) { const T = s.every || (s.base || s).shots.map(q => q.t); return (p, q) => !!(p.m && q.m) && q.t - p.t <= REST && !T.some(t => t > p.t + .01 && t < q.t - .01); }
+  const pieces = (s, want, total) => cuts(s.shots, want, total, s.shots.some(q => !q.m && want(q)) ? null : flow(s)); // 有選到沒進的球就照舊一球一段
 
   // 球飛出畫面上緣再掉回來，中間沒有資料：照前後的速度補成弧線，不要拉成一條平的直線
   function arc(l) {
@@ -55,7 +60,7 @@ const Film = (() => {
 
   // 刪過空白片段的影片：紀錄上的時間還是原本的，拿去對影片前先換算。cut 是留下來的那幾段 [原本開始, 原本結束]
   function at(cut, t) { let u = 0; for (const [a, b] of cut) { if (t <= b) return u + Math.max(0, t - a); u += b - a; } return u; }
-  const local = (s, cut) => cut ? { ...s, secs: cut.reduce((x, q) => x + q[1] - q[0], 0), shots: s.shots.map(q => ({ ...q, t: at(cut, q.t) })) } : s;
+  const local = (s, cut) => cut ? { ...s, secs: cut.reduce((x, q) => x + q[1] - q[0], 0), shots: s.shots.map(q => ({ ...q, t: at(cut, q.t) })), every: (s.base || s).shots.map(q => at(cut, q.t)) } : s;
 
   // 慢動作：進球前後放慢，頭尾慢慢變速。影片每秒格數越多就能放越慢，不然會一格一格的。回傳「片段裡第幾秒」對到「成品第幾秒」的函數
   const ramp = (t, h) => Math.max(0, Math.min(1, (t - h + .5) / .15, (h + .65 - t) / .15));
@@ -91,7 +96,7 @@ const Film = (() => {
     const M = await load(), input = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS }); let out = null;
     try {
       const vt = await input.getPrimaryVideoTrack(); if (!vt || !await vt.canDecode()) throw new Error('decode');
-      const total = await vt.computeDuration(), segs = want ? cuts(s.shots, want, total) : [[0, total]]; if (!segs.length) throw new Error('empty');
+      const total = await vt.computeDuration(), segs = want ? pieces(s, want, total) : [[0, total]]; if (!segs.length) throw new Error('empty');
       const w0 = await vt.getDisplayWidth(), h0 = await vt.getDisplayHeight(), asp = w0 / h0, k = Math.min(1, 1920 / Math.max(w0, h0)), SW = Math.round(w0 * k / 2) * 2, SH = Math.round(h0 * k / 2) * 2, W = tall ? TW : SW, H = tall ? TH : SH;
       const bitrate = Math.round(Math.max(tall ? 6e6 : 3e6, Math.min(1e7, blob.size * 8 / total * 1.6)));
       // 聲音原封不動搬過去；格式搬不過去就只留畫面。慢動作的聲音對不上，所以不放聲音
@@ -121,5 +126,5 @@ const Film = (() => {
     } catch (e) { await out?.cancel(); throw e; }
     finally { input.dispose?.(); }
   }
-  return { ok: () => !!(self.VideoEncoder && self.VideoDecoder && self.VideoFrame), load, cuts, trail, arc, hit, at, local, make, writer, sink, blur, tallView, AFTER, TALL: [TW, TH] };
+  return { ok: () => !!(self.VideoEncoder && self.VideoDecoder && self.VideoFrame), load, pieces, flow, trail, arc, hit, at, local, make, writer, sink, blur, tallView, AFTER, TALL: [TW, TH] };
 })();
