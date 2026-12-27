@@ -1,0 +1,109 @@
+// 舊紀錄自動補上新的動作指標：打開網站後在背景一球一球補，只加動作數字，進沒進、站位、球員都不碰
+// 檢查動作的紀錄用存下來的骨架重算；一般練習的紀錄從影片重看出手前後。沒有影片、看不清楚的就留白
+const Fill = (() => {
+  const NUM = ['r', 'k', 'e', 'x', 'l', 's', 'h', 'j', 'u', 'w', 'df', 'ds'], KEY = 'hh:fill', skip = new Set(); let on = false, now = null, timer = 0;
+  const nap = ms => new Promise(r => setTimeout(r, ms)), num = v => typeof v === 'number' && isFinite(v);
+  const clean = f => { const o = {}; if (!f || typeof f !== 'object') return o; for (const k of NUM) if (num(f[k])) o[k] = f[k]; if (f.side) o.side = 1; if (f.face) o.face = 1; return o; };
+  const still = () => !document.hidden && !Live.on && !Form.on && !document.querySelector('dialog[open]');
+  const idle = async () => { while (!still()) await nap(1500); };
+
+  // ---- 影片 ----
+  async function open(blob) {
+    const v = document.createElement('video'), url = URL.createObjectURL(blob); v.muted = v.playsInline = true; v.preload = 'auto'; v.src = url; const off = () => { v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); };
+    const ok = await new Promise(r => { v.onloadeddata = () => r(1); v.onerror = () => r(0); setTimeout(() => r(v.readyState > 1), 8000); v.load(); }); if (!ok) { off(); return null; }
+    await new Promise(r => { v.onseeked = r; setTimeout(r, 1500); v.currentTime = .01; }); const reel = await Reel.open(blob, v), W = v.videoWidth, H = v.videoHeight; off(); return reel && { reel, W, H, close: () => reel.close() };
+  }
+  const pane = (w, h) => { const cv = Object.assign(document.createElement('canvas'), { width: w, height: h }); return [cv, cv.getContext('2d', { willReadFrequently: true })]; };
+  const crop = (c, b, n, src, W, H) => { c.setTransform(1, 0, 0, 1, 0, 0); c.fillStyle = '#000'; c.fillRect(0, 0, n, n); c.setTransform(n / b.s, 0, 0, n / b.s, -b.x * n / b.s, -b.y * n / b.s); Engine.paint(c, src.f, src.r, W, H); c.setTransform(1, 0, 0, 1, 0, 0); };
+  const put = (p, b) => p.map(q => [b.x + q[0] * b.s, b.y + q[1] * b.s, q[2]]);
+
+  // 球一開始在哪裡：軌跡有時晚一點才抓到，就沿著拋物線往回推一點點；差太久就不猜
+  function ballAt(l, dt) {
+    if (l[0] / 100 <= dt + .05) { let i = 0; while (i + 3 < l.length && Math.abs(l[i + 3] / 100 - dt) < Math.abs(l[i] / 100 - dt)) i += 3; return [l[i + 1], l[i + 2]]; }
+    const P = []; for (let i = 0; i < l.length && l[i] - l[0] < 45; i += 3) P.push([l[i] / 100, l[i + 1], l[i + 2]]); if (P.length < 5 || P[0][0] - dt > .35) return null;
+    const fit = (k, n) => { const A = Array.from({ length: n }, (_, r) => Array.from({ length: n + 1 }, (_, c) => P.reduce((s, p) => s + (p[0] - dt) ** r * (c < n ? (p[0] - dt) ** c : p[k]), 0))); for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) if (b !== a) { const m = A[b][a] / (A[a][a] || 1e-9); for (let c = a; c <= n; c++) A[b][c] -= m * A[a][c]; } return A[0][n] / (A[0][0] || 1e-9); };
+    return [fit(1, 2), fit(2, 3)];
+  }
+  // 找投籃的人：在剛出手的那一格把畫面分塊看一遍，手舉過頭的才算；知道球在哪裡就先看離球近的
+  async function people(F, t, ball) {
+    const { reel, W, H } = F, M = Math.min(W, H), [cv, c] = pane(192, 192), got = [];
+    for await (const q of reel.from(t)) try {
+      const wins = []; if (ball) for (const k of [.3, .42, .6, .85]) for (const o of [-.12, .12]) { const s = M * k; wins.push({ x: ball[0] - s * (.5 + o), y: ball[1] - s * .12, s }); }
+      else for (const k of [.36, .6, 1]) { const s = M * k, nx = Math.max(1, Math.ceil((W - s) / (s * .5)) + 1), ny = Math.max(1, Math.ceil((H - s) / (s * .5)) + 1); for (let a = 0; a < nx; a++) for (let e = 0; e < ny; e++) {
+        wins.push({ x: nx > 1 ? (W - s) * a / (nx - 1) : 0, y: ny > 1 ? (H - s) * e / (ny - 1) : 0, s }); } }
+      for (const b of wins) {
+        crop(c, b, 192, q, W, H); const p = await Pose.points(cv), n = Form.around(p, b); if (!n) continue; const z = put(p, b), T = Math.hypot((z[5][0] + z[6][0] - z[11][0] - z[12][0]) / 2, (z[5][1] + z[6][1] - z[11][1] - z[12][1]) / 2), hand = Math.min(...[9, 10].filter(i => z[i][2] > .1).map(i => z[i][1]), 1e9);
+        if (T < 18 || hand > (z[5][1] + z[6][1]) / 2 - T * .25) continue; const g = { t: q.t, b: n, x: n.x + n.s / 2, y: n.y + n.s / 2, c: p.reduce((v, i) => v + i[2], 0) / 17, d: ball ? Math.min(...[9, 10].map(i => Math.hypot(z[i][0] - ball[0], z[i][1] - ball[1]))) / T : 0 };
+        const o = got.find(v => Math.hypot(v.x - g.x, v.y - g.y) < Math.min(v.b.s, g.b.s) * .25); if (!o) got.push(g); else if (g.c > o.c) Object.assign(o, g);
+      }
+      break;
+    } finally { q.f.close(); }
+    return got.filter(g => g.d < 2.5).sort((a, b) => ball ? a.d - b.d : b.c - a.c).slice(0, 3);
+  }
+  // 出手前後約三秒：先把人的周圍存成小圖，再從出手那一格往前、往後一格一格跟
+  async function around(F, t, me) {
+    const { reel, W, H } = F, L = Math.min(Math.max(W, H), me.b.s * 2.6), box = { x: me.b.x + me.b.s / 2 - L / 2, y: me.b.y + me.b.s / 2 - L / 2, s: L }, n = Math.round(Math.min(500, L)), fr = [], cams = []; let last = -9;
+    for await (const q of reel.from(t - 1.5)) { try { if (q.t > t + 1.55) break; const d = q.t - t; if (q.t - last < (d > -.75 && d < .75 ? .02 : .055)) continue; last = q.t; const [cv, c] = pane(n, n); crop(c, box, n, q, W, H); fr.push({ t: q.t, cv }); if (!(cams.length && q.t - cams.at(-1).t < .075)) cams.push(Form.tiny(c2 => Engine.paint(c2, q.f, q.r, W, H), W, H, q.t)); } finally { q.f.close(); } }
+    if (fr.length < 20) return null; const [cv, c] = pane(192, 192), at = fr.reduce((a, f, i) => Math.abs(f.t - me.t) < Math.abs(fr[a].t - me.t) ? i : a, 0), tr = [];
+    for (const dir of [1, -1]) { let b = me.b, miss = 0; for (let i = dir > 0 ? at : at - 1; fr[i]; i += dir) {
+      const k = n / L; c.fillStyle = '#000'; c.fillRect(0, 0, 192, 192); c.drawImage(fr[i].cv, (b.x - box.x) * k, (b.y - box.y) * k, b.s * k, b.s * k, 0, 0, 192, 192); const p = await Pose.points(cv), nb = Form.around(p, b);
+      if (nb && Math.hypot(nb.x + nb.s / 2 - b.x - b.s / 2, nb.y + nb.s / 2 - b.y - b.s / 2) < b.s * .45 && Math.abs(Math.log(nb.s / b.s)) < .5) { tr.push({ t: fr[i].t, p: put(p, b), b: { ...b } }); b = nb; miss = 0; } else if (++miss > 5) break;
+    } }
+    tr.sort((a, b) => a.t - b.t); return { tr, cams };
+  }
+
+  // 影片刪過空白片段就換算時間；那幾秒已經不在就是 null
+  const local = (t, cut) => { if (!cut) return t; let u = 0; for (const [a, b] of cut) { if (t >= a && t <= b) return u + t - a; u += b - a; } return null; };
+  async function shot(F, s, q, t) {
+    if (q.w > 3) return {}; const v = s.view, L = .1, l = q.l && v && ballAt(q.l, 0), ball = l && [(v.cx + (q.o?.[0] || 0) + l[0] / 100 * v.r) * F.W, (v.cy + (q.o?.[1] || 0)) * F.H + l[1] / 100 * v.r * F.W]; // 上籃和拋投不看跳投姿勢
+    const right = (Store.cfg.players.find(p => p.id === (s.who ? s.who[q.u]?.p : s.player)) || {}).hand !== 'l', ok = [];
+    let who = ball ? await people(F, t + L, ball) : [], sure = !!who.length; if (!sure && !(ball && q.l[0] < 6)) who = await people(F, t + L, null); // 球的位置是往回推的就可能推錯，改成整個畫面找
+    for (const me of who) {
+      const a = await around(F, t, me); if (!a || a.tr.length < 20) continue; const hit = Form.detect(a.tr, right).map(z => z.t).sort((x, y) => Math.abs(x - t) - Math.abs(y - t))[0]; if (hit == null || Math.abs(hit - t) > .4) continue; // 骨架看起來也真的在投籃才算
+      const m = Form.analyse(a.tr, hit, right, Form.mask(a.cams, a.tr)); if (!m) continue; const at = a.tr.reduce((x, z) => Math.abs(z.t - hit) < Math.abs(x.t - hit) ? z : x).p, x = (at[11][0] + at[12][0]) / 2, y = (at[11][1] + at[12][1]) / 2; if (!ok.some(o => Math.hypot(o.x - x, o.y - y) < me.b.s * .2)) ok.push({ m: clean(m), x, y }); if (sure) break; // 找到同一個人兩次只算一個
+    }
+    return ok.length === 1 ? ok[0].m : {}; // 同時有兩個人像在投籃又不知道球在哪，就不猜
+  }
+  const want = s => s.src !== 'manual' && s.src !== 'demo' && !skip.has(s.id) && s.shots.some(q => !q.fm && !q.h);
+  async function workout(s) {
+    if (!await Clips.has(s.id)) return skip.add(s.id); const blob = await Clips.get(s.id), cut = await Clips.cut?.(s.id) || null; if (!blob) return skip.add(s.id); await Pose.load(); const F = await open(blob); if (!F) return skip.add(s.id);
+    try {
+      const all = s.shots.filter(q => !q.h);
+      for (const q of all) {
+        if (q.fm) continue; if (!still()) return; if (Store.all[s.id] !== s) return; now = { id: s.id, n: all.filter(z => z.fm).length, of: all.length }; say(); // 紀錄被刪掉或換新就停
+        localStorage.setItem(KEY, JSON.stringify([s.id, q.t])); let m = {}; const t = local(q.t, cut); if (t != null) try { m = await shot(F, s, q, t); } catch (e) { console.warn('fill', e); }
+        localStorage.removeItem(KEY); if (Store.all[s.id] !== s) return; q.fm = m; Store.keep(); await nap(30);
+      }
+    } finally { F.close(); now = null; say(); if (location.hash.slice(1).split('~')[0] === s.id) Store.on(); }
+  }
+
+  // 檢查動作的舊紀錄：骨架都存著，重算很快；有影片才看得出鏡頭有沒有動，落地偏移才算得準
+  const oldForm = s => !s.six && s.shots.length && !skip.has(s.id);
+  async function form(s) {
+    const T = await Form.tracks(s.id), blob = T.size ? await Clips.get(s.id) : null; let F = null; try { F = blob && await open(blob); } catch {}
+    try {
+      for (const q of [...s.shots]) {
+        if (Form.get(s.id) !== s) return; if (!still()) return; const tr = T.get(q.n); if (!tr || tr.length < 8) continue; let cams = null; const H = F?.H / 1000, t = q.t - (s.dt || 0);
+        if (F) { cams = []; for await (const z of F.reel.from(t - .8)) try { if (z.t > t + .8) break; if (cams.length && z.t - t - cams.at(-1).t < .075) continue; cams.push(Form.tiny(c => Engine.paint(c, z.f, z.r, F.W, F.H), F.W, F.H, z.t - t)); } finally { z.f.close(); } for (const c of cams) c.k /= H; }
+        const f = tr.map(z => { const n = Form.around(z.p.map(p => [p[0] / 1000, p[1] / 1000, p[2]]), { x: 0, y: 0, s: 1 }); return { ...z, b: n ? { x: n.x * 1000, y: n.y * 1000, s: n.s * 1000 } : null }; }), ok = f.filter(z => z.b); if (ok.length < 8) continue;
+        const m = Form.analyse(ok, Form.leave(ok, 0), !!s.right, cams?.length ? Form.mask(cams, ok) : null); if (m) { if (m.h == null && q.h < 1.4) delete q.h; Object.assign(q, clean(m)); } // 舊版會把錄到的長度當成停留時間，量不到就留白
+      }
+      s.six = 1; Form.keep(); if (location.hash === '#' + s.id) Store.on();
+    } finally { F?.close(); }
+  }
+
+  const say = () => { const e = document.querySelector('#fill'); if (e) e.textContent = note(e.dataset.id); };
+  const note = id => now?.id === id ? _(`Measuring your form from the video: ${now.n} of ${now.of} shots. You can keep using the app.`, `正在從影片補算投籃動作：${now.n}／${now.of} 球。可以繼續用，不用等。`) : '';
+  async function run() {
+    if (on) return; on = true;
+    try {
+      const bad = JSON.parse(localStorage.getItem(KEY) || 'null'); if (bad) { localStorage.removeItem(KEY); const q = Store.all[bad[0]]?.shots.find(z => z.t === bad[1]); if (q && !q.fm) { q.fm = {}; Store.keep(); } } // 上次補到這球時網頁被關掉：跳過它，免得一直卡在同一球
+      for (;;) {
+        await idle(); const f = Form.list().find(oldForm); if (f) { try { await form(f); } catch (e) { console.warn('fill', e); skip.add(f.id); } if (!f.six) await nap(1500); continue; }
+        const s = Object.values(Store.all).filter(want).sort((a, b) => b.start - a.start)[0]; if (!s) break; try { await workout(s); } catch (e) { console.warn('fill', e); skip.add(s.id); }
+      }
+    } catch (e) { console.warn('fill', e); } on = false;
+  }
+  const kick = () => { clearTimeout(timer); timer = setTimeout(run, 2500); };
+  return { kick, clean, note, shot, open, get busy() { return on; } };
+})();
