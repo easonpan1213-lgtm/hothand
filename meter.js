@@ -5,11 +5,18 @@ const Meter = (() => {
   const stop = q => q.m ? 1 : q.i && Miss.depth(q.i) === 1 ? .6 : .72; // 投進填滿到綠色區；沒進停在綠色區下面，偏短的停得更低
 
   // 影片裡有沒有得畫：要記到出手時球在哪裡
-  const can = (s, q) => !!s.view && !!q.l?.length;
+  const can = (s, q) => !!s.view && !!q.l?.length && q.t > .4; // 影片一開頭球就在空中的，不知道是在哪裡出手
   // 這一球是不是左手：上籃和拋投看得出是哪隻手，其他的看這個人設定的慣用手
   const lefty = (s, q) => q.f != null ? !q.f : Store.cfg.players.find(p => p.id === (s.who ? s.who[q.u]?.p : s.player))?.hand === 'l';
   // 軌跡常常在球離手一小段之後才開始，照剛出手的速度往回推 0.12 秒，才會貼著人而不是貼著球
   const hands = l => { const i = Math.min(9, l.length - 3), d = l[i] - l[0]; return [1, 2].map(k => l[k] - (d > 0 ? (l[i + k] - l[k]) / d * 12 : 0)); };
+  // 每一球軌跡開始的早晚不同，單看一球會忽高忽低。同一個地方投的球（一公尺內，沒有投籃點就看畫面上的位置）取中間值
+  const kept = new WeakMap(), mid = a => a.sort((x, y) => x - y)[a.length >> 1];
+  function hold(s, q) {
+    const old = kept.get(q); if (old) return old; const me = hands(q.l), near = s.shots.filter(o => o.l?.length && (q.x != null && o.x != null ? Math.hypot(o.x - q.x, o.y - q.y) < 1 : q.x == null && Math.abs(hands(o.l)[0] - me[0]) < 250)).map(o => hands(o.l));
+    const x = mid(near.map(n => n[0])), p = near.length < 3 ? me : [Math.abs(x) > Math.abs(me[0]) ? x : me[0], mid(near.map(n => n[1]))]; // 晚開始的軌跡一定比較靠近籃框，左右取離籃框遠的那個
+    kept.set(q, p); return p;
+  }
   // 外形：往右上彎的弧，下面細、上面粗，頂端是圓的。中心線是一條曲線，高度當成 1，中間是 (0, 0)
   const LINE = [[-.132, .5], [-.233, .239], [-.204, -.111], [.14, -.425]], N = 32;
   const spot = u => { const w = 1 - u, k = [w * w * w, 3 * w * w * u, 3 * w * u * u, u * u * u], d = [-3 * w * w, 3 * w * w - 6 * w * u, 6 * w * u - 3 * u * u, 3 * u * u], S = (a, n) => a.reduce((x, v, i) => x + v * LINE[i][n], 0), tx = S(d, 0), ty = S(d, 1), L = Math.hypot(tx, ty) || 1; return { x: S(k, 0), y: S(k, 1), nx: -ty / L, ny: tx / L, r: .009 + .066 * u ** 1.15 }; };
@@ -25,11 +32,11 @@ const Meter = (() => {
   // now：影片時間。x0, y0, W, H：影片在畫布上的位置。box：看得到的範圍 [x, y, 寬, 高]
   function draw(c, s, q, now, x0, y0, W, H, box) {
     const t = now - q.t, L = lead(q); if (!can(s, q) || t < -L - .15 || t > AFTER) return;
-    const r = s.view.r * W / 100, [hx, hy] = hands(q.l), bx = x0 + (s.view.cx + (q.o?.[0] || 0)) * W + hx * r, by = y0 + (s.view.cy + (q.o?.[1] || 0)) * H + hy * r, h = H * .22, half = h * .3;
+    const r = s.view.r * W / 100, [hx, hy] = hold(s, q), bx = x0 + (s.view.cx + (q.o?.[0] || 0)) * W + hx * r, by = y0 + (s.view.cy + (q.o?.[1] || 0)) * H + hy * r, h = H * .2, half = h * .3;
     const side = lefty(s, q) ? 1 : -1; // 右手投籃放人的左邊，左手放右邊（Rick 指定），不看籃框在哪
-    const x = Math.max(box[0] + half, Math.min(box[0] + box[2] - half, bx + side * h * .65)), y = Math.max(box[1] + h * .6, Math.min(box[1] + box[3] - h * .6, by + h * .6));
+    const x = Math.max(box[0] + half, Math.min(box[0] + box[2] - half, bx + side * h * .65)), y = Math.max(box[1] + h * .6, Math.min(box[1] + box[3] - h * .6, by + h * .9));
     const end = stop(q), v = t < 0 ? end * clamp(1 + t / L) ** 1.25 : end, won = q.m && t >= 0, pop = won ? Math.exp(-t * 6) : 0, a = clamp((t + L + .15) / .12) * clamp((AFTER - t) / .3);
-    c.save(); c.beginPath(); c.rect(...box); c.clip(); c.globalAlpha = a; c.translate(x, y); const z = h * (1 + pop * .14); c.scale(z, z);
+    c.save(); c.beginPath(); c.rect(...box); c.clip(); c.globalAlpha = a; c.translate(x, y); const z = h * (1 + pop * .14); c.scale(-side * z, z); // 放右邊時左右相反，弧線才會一樣包著人
     if (won) for (const [X, Y, R, k] of [[-.02, 0, .8, .22 + .3 * pop], [.13, -.4, .42, .4 + .6 * pop]]) { const g = c.createRadialGradient(X, Y, 0, X, Y, R); g.addColorStop(0, `rgba(60,255,90,${k})`); g.addColorStop(1, 'rgba(60,255,90,0)'); c.fillStyle = g; c.fillRect(X - R, Y - R, R * 2, R * 2); }
     shape(c, 0, 1, .03); c.fillStyle = 'rgba(0,0,0,.55)'; c.fill(); shape(c, 0, 1); c.fillStyle = 'rgba(12,16,14,.8)'; c.fill();
     const top = spot(1), low = spot(ZONE), g = c.createLinearGradient(low.x, low.y, top.x, top.y); g.addColorStop(0, won ? '#25c43a' : '#06240a'); g.addColorStop(won ? .5 : .75, won ? '#3dff5c' : '#1fa01c'); g.addColorStop(1, won ? '#8dff9b' : '#27c322'); shape(c, ZONE, 1); c.fillStyle = g; c.fill();
