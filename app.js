@@ -265,7 +265,7 @@ async function playFinale(d) {
 }
 // 儲存影片：先選要哪些球，再選彈道線、慢動作、特效和尺寸
 function saveVideo(s, f) {
-  const d = $('#dlg'), sh = s.shots, can = Film.ok(), path = q => !!s.view && !!q.l, len = w => Film.cuts(sh, w, s.secs || Infinity).reduce((x, q) => x + q[1] - q[0], 0), piled = can ? Stack.pick(s).length : 0;
+  const d = $('#dlg'), sh = s.shots, can = Film.ok(), path = q => !!s.view && !!q.l, len = w => Film.pieces(s, w, s.secs || Infinity).reduce((x, q) => x + q[1] - q[0], 0), piled = can ? Stack.pick(s).length : 0;
   const K = { full: [_('Full video', '整段影片'), null], all: [_('Every shot', '每一球'), () => true], in: [_('Makes only', '只有進的'), q => q.m], out: [_('Misses only', '只有沒進的'), q => !q.m], pile: [_('Makes in one picture', '進球疊在一起'), q => q.m] }, N = k => k === 'pile' ? piled : sh.filter(K[k][1]).length, off = k => k !== 'full' && (!can || N(k) < (k === 'pile' ? 2 : 1));
   const was = Store.cfg.save || {}, o = { line: was.line ? 1 : 0, slow: was.slow ? 1 : 0, fx: ['fire', 'bolt'].includes(was.fx) ? was.fx : '', tall: was.tall ? 1 : 0 }; let k = K[was.k] && !off(was.k) ? was.k : 'full', url = null, job = null;
   const free = () => { if (url) URL.revokeObjectURL(url); url = null; }; d.onclose = () => { d.onclose = null; if (job) job.stop = true; job = null; free(); d.innerHTML = ''; };
@@ -355,13 +355,17 @@ async function play(s, list, done) {
   // 進球特效直接疊在回放上，影片檔不動，所以以前的紀錄也有。按鈕輪流換：火焰、閃電、關閉
   const FX = { fire: _('Fire', '火焰'), bolt: _('Lightning', '閃電'), off: _('Off', '關閉') }, hits = new Map(s.view ? list.map(i => s.shots[i]).filter(q => q.m && q.l?.length).map(q => [q, Film.hit(q)]) : []); let fx = Object.hasOwn(FX, Store.cfg.fx) ? Store.cfg.fx : 'fire';
   const named = () => { $('#v7').hidden = !hits.size; $('#v7').textContent = _('Effect: ', '特效：') + FX[fx]; }; named(); $('#v7').onclick = () => { const a = Object.keys(FX); fx = Store.cfg.fx = a[(a.indexOf(fx) + 1) % a.length]; Store.saveCfg(); named(); go(k); };
-  const go = i => { if (i < 0 || i >= list.length) return; k = i; const q = s.shots[list[k]]; v.currentTime = Math.max(0, q.t - 1.3); v.playbackRate = slow ? .35 : 1; v.play().catch(() => {}); $('#v5').textContent = [_('Shot ' + (list[k] + 1), `第 ${list[k] + 1} 球`), s.who && Who.name(s, q.u), mm(q.m), Moves.title(COURTS[s.court], q) || areaName(COURTS[s.court], q), !q.m && Miss.title(q.i), q.n > 0 && Moves.drib(q.n), q.a && _(`Arc ${q.a}°`, `入射角 ${q.a}°`)].filter(Boolean).join(' · '); $('#v1').disabled = !k; $('#v2').disabled = k === list.length - 1; };
+  // 連續進球直接播下去，不跳；慢動作時，兩球中間照正常速度
+  const flow = list.every(i => s.shots[i].m) ? Film.flow(s) : null, on = i => !!flow && i < list.length - 1 && flow(s.shots[list[i]], s.shots[list[i + 1]]), speed = r => { if (v.playbackRate !== r) v.playbackRate = r; };
+  const go = (i, keep) => { if (i < 0 || i >= list.length) return; k = i; const q = s.shots[list[k]]; if (!keep) v.currentTime = Math.max(0, q.t - 1.3); speed(slow ? .35 : 1); v.play().catch(() => {}); $('#v5').textContent = [_('Shot ' + (list[k] + 1), `第 ${list[k] + 1} 球`), s.who && Who.name(s, q.u), mm(q.m), Moves.title(COURTS[s.court], q) || areaName(COURTS[s.court], q), !q.m && Miss.title(q.i), q.n > 0 && Moves.drib(q.n), q.a && _(`Arc ${q.a}°`, `入射角 ${q.a}°`)].filter(Boolean).join(' · '); $('#v1').disabled = !k; $('#v2').disabled = k === list.length - 1; };
   let shownT = null; const seen = (n, m) => { shownT = m.mediaTime; if (live) v.requestVideoFrameCallback(seen); }; v.requestVideoFrameCallback?.(seen); // 以畫面上實際那一格的時間為準
   const paint = () => {
     if (!live) return; requestAnimationFrame(paint); const q = s.shots[list[k]], w = cv.clientWidth, hh = cv.clientHeight; if (cv.width !== w) cv.width = w; if (cv.height !== hh) cv.height = hh;
     const c = cv.getContext('2d'); c.clearRect(0, 0, w, hh); const now = shownT ?? v.currentTime, t = (now - q.t) * 100, hot = fx !== 'off' && hits.has(q) ? now - hits.get(q) : -1;
     if (q.l && s.view) { const a = s.view.a, W = w / hh > a ? hh * a : w, H = W / a, x = (w - W) / 2, y = (hh - H) / 2; if (hot >= 0) Fx.draw(fx, c, x + (s.view.cx + (q.o?.[0] || 0)) * W, y + (s.view.cy + (q.o?.[1] || 0)) * H, s.view.r * W, hot, Math.round(q.t * 10), [x, y, W, H]); drawTrail(c, Film.trail(s.view, q, now, x, y, W, H)); }
-    if (t > 260 && (hot < 0 || hot > Fx.LIFE) && !v.seeking) k < list.length - 1 ? go(k + 1) : v.pause();
+    if (v.seeking) return; const next = on(k) && s.shots[list[k + 1]].t;
+    if (next) { if (now >= next - .3 || t > 260 && now >= next - 1.3) go(k + 1, true); else speed(slow && t <= 260 ? .35 : 1); }
+    else if (t > 260 && (hot < 0 || hot > Fx.LIFE)) k < list.length - 1 ? go(k + 1) : v.pause();
   };
   $('#v1').onclick = () => go(k - 1); $('#v2').onclick = () => go(k + 1); $('#v3').onclick = e => { slow = !slow; e.target.textContent = slow ? _('Normal speed', '正常速度') : _('Slow motion', '慢動作'); go(k); }; $('#v4').onclick = () => d.close(); if ($('#v6')) $('#v6').onclick = () => { const i = list[k]; d.close(); Flag.ask(from.base || from, from.shots[i], done, () => editShot(from, i, done, false, true)); };
   d.onclose = () => { live = false; v.pause(); v.removeAttribute('src'); v.load(); URL.revokeObjectURL(url); d.innerHTML = ''; }; go(0); paint();
