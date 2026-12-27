@@ -1,27 +1,37 @@
 // 投籃條：投籃者旁邊的一條，跟著出手動作往上填，出手那刻停住。投進就變綠、發光、出聲音
 const Meter = (() => {
-  const RATE = 48000, KEY = 'tcard-:meter', LO = .8, HI = .94, AFTER = 1.15, clamp = v => Math.max(0, Math.min(1, v)); // tcard- 開頭的不會被「刪除所有錄影」清掉
+  const RATE = 48000, KEY = 'tcard-:meter', ZONE = .8, AFTER = 1.15, clamp = v => Math.max(0, Math.min(1, v)); // tcard- 開頭的不會被「刪除所有錄影」清掉
   const lead = q => q.r ? Math.max(.45, Math.min(1.1, q.r)) : .7; // 量得到出手時間就用真的
-  const stop = q => q.m ? (LO + HI) / 2 : [.68, .6, .985][q.i ? Miss.depth(q.i) : 0]; // 短了停在下面，長了衝過頭
+  const stop = q => q.m ? 1 : q.i && Miss.depth(q.i) === 1 ? .6 : .72; // 投進填滿到綠色區；沒進停在綠色區下面，偏短的停得更低
 
   // 影片裡有沒有得畫：要記到出手時球在哪裡
   const can = (s, q) => !!s.view && !!q.l?.length;
+  // 外形：往右上彎的弧，下面細、上面粗，頂端是圓的。中心線是一條曲線，高度當成 1，中間是 (0, 0)
+  const LINE = [[-.132, .5], [-.233, .239], [-.204, -.111], [.14, -.425]], N = 32;
+  const spot = u => { const w = 1 - u, k = [w * w * w, 3 * w * w * u, 3 * w * u * u, u * u * u], d = [-3 * w * w, 3 * w * w - 6 * w * u, 6 * w * u - 3 * u * u, 3 * u * u], S = (a, n) => a.reduce((x, v, i) => x + v * LINE[i][n], 0), tx = S(d, 0), ty = S(d, 1), L = Math.hypot(tx, ty) || 1; return { x: S(k, 0), y: S(k, 1), nx: -ty / L, ny: tx / L, r: .009 + .066 * u ** 1.15 }; };
+  const PTS = Array.from({ length: N + 1 }, (_, i) => spot(i / N));
+  // 從底部到 a～b 這一段的外框。g 是往外加寬多少；填到一半時，上緣是微微凹下去的弧線
+  function shape(c, a, b, g = 0) {
+    const P = [spot(a), ...PTS.filter((_, i) => i / N > a && i / N < b), spot(b)], e = P.at(-1), s = P[0], an = p => Math.atan2(p.ny, p.nx); c.beginPath();
+    P.forEach((p, i) => c[i ? 'lineTo' : 'moveTo'](p.x + p.nx * (p.r + g), p.y + p.ny * (p.r + g)));
+    if (b >= 1) c.arc(e.x, e.y, e.r + g, an(e), an(e) + Math.PI, true); else c.quadraticCurveTo(e.x + e.ny * e.r * -.5, e.y + e.nx * e.r * .5, e.x - e.nx * (e.r + g), e.y - e.ny * (e.r + g));
+    for (let i = P.length - 1; i >= 0; i--) c.lineTo(P[i].x - P[i].nx * (P[i].r + g), P[i].y - P[i].ny * (P[i].r + g));
+    if (a <= 0) c.arc(s.x, s.y, s.r + g, an(s) + Math.PI, an(s), true); c.closePath();
+  }
   // now：影片時間。x0, y0, W, H：影片在畫布上的位置。box：看得到的範圍 [x, y, 寬, 高]
   function draw(c, s, q, now, x0, y0, W, H, box) {
     const t = now - q.t, L = lead(q); if (!can(s, q) || t < -L - .15 || t > AFTER) return;
-    const r = s.view.r * W / 100, bx = x0 + (s.view.cx + (q.o?.[0] || 0)) * W + q.l[1] * r, by = y0 + (s.view.cy + (q.o?.[1] || 0)) * H + q.l[2] * r, h = H * .25, w = h * .15, side = q.l[1] > 0 ? 1 : -1;
-    let x = bx + side * h * .5; if (x < box[0] + w * 1.5 || x > box[0] + box[2] - w * 1.5) x = bx - side * h * .5; x = Math.max(box[0] + w * 1.5, Math.min(box[0] + box[2] - w * 1.5, x));
-    const y = Math.max(box[1] + h * .56, Math.min(box[1] + box[3] - h * .56, by + h * .42)), top = y - h / 2, end = stop(q), v = t < 0 ? end * clamp(1 + t / L) ** 1.35 : end, won = q.m && t >= 0, pop = won ? Math.exp(-t * 7) : 0, a = clamp((t + L + .15) / .12) * clamp((AFTER - t) / .3);
-    const pill = (g, X = x, Y = top) => { const hw = w / 2 + g, H2 = h + g * 2; c.beginPath(); c.roundRect ? c.roundRect(X - hw, Y - g, hw * 2, H2, hw) : c.rect(X - hw, Y - g, hw * 2, H2); };
-    c.save(); c.beginPath(); c.rect(...box); c.clip(); c.globalAlpha = a; c.translate(x, y); c.scale(1 + pop * .16, 1 + pop * .16); c.translate(-x, -y);
-    if (won) { const g = c.createRadialGradient(x, y, 0, x, y, h * .95), k = .28 + .5 * pop; g.addColorStop(0, `rgba(40,255,110,${k})`); g.addColorStop(1, 'rgba(40,255,110,0)'); c.fillStyle = g; c.fillRect(x - h, y - h, h * 2, h * 2); }
-    pill(w * .2); c.fillStyle = 'rgba(8,10,12,.78)'; c.fill(); c.lineWidth = Math.max(1, w * .13); c.strokeStyle = won ? '#8dffb4' : 'rgba(255,255,255,.85)'; c.stroke();
-    c.save(); pill(0); c.clip(); const f = c.createLinearGradient(0, top + h, 0, top);
-    if (won) { f.addColorStop(0, '#0fae4b'); f.addColorStop(1, '#4dff8e'); } else if (t >= 0) { f.addColorStop(0, '#8b8f98'); f.addColorStop(1, '#d5d8de'); } else { f.addColorStop(0, '#ff8a2b'); f.addColorStop(1, '#ffe08a'); }
-    if (!won) { c.fillStyle = 'rgba(45,230,110,.55)'; c.fillRect(x - w, top + h * (1 - HI), w * 2, h * (HI - LO)); }
-    c.fillStyle = f; const V = won ? 1 : v; c.fillRect(x - w, top + h * (1 - V), w * 2, h * V); c.restore();
-    if (!won) { c.fillStyle = '#fff'; c.fillRect(x - w * .75, top + h * (1 - v) - Math.max(1, w * .1), w * 1.5, Math.max(2, w * .2)); }
-    if (won && t < .6) { const p = t / .6; pill(h * .22 * p); c.globalAlpha = a * (1 - p); c.lineWidth = w * .3 * (1 - p); c.strokeStyle = '#5dff9a'; c.stroke(); for (let i = 0; i < 12; i++) { const n = i / 12 * 6.283 + .4, d = h * (.3 + .55 * (1 - (1 - p) ** 2)), z = w * .16 * (1 - p); c.beginPath(); c.arc(x + Math.cos(n) * d * .75, y + Math.sin(n) * d, z, 0, 7); c.fillStyle = '#b6ffd0'; c.fill(); } }
+    const r = s.view.r * W / 100, bx = x0 + (s.view.cx + (q.o?.[0] || 0)) * W + q.l[1] * r, by = y0 + (s.view.cy + (q.o?.[1] || 0)) * H + q.l[2] * r, h = H * .22, half = h * .3, fits = x => x > box[0] + half && x < box[0] + box[2] - half;
+    let side = q.l[1] < -150 ? -1 : 1; if (!fits(bx + side * h * .55)) side = -side; // 平常放在右邊；籃框明顯在右邊時放左邊，才不會蓋到球的路線
+    const x = Math.max(box[0] + half, Math.min(box[0] + box[2] - half, bx + side * h * .55)), y = Math.max(box[1] + h * .6, Math.min(box[1] + box[3] - h * .6, by + h * .85));
+    const end = stop(q), v = t < 0 ? end * clamp(1 + t / L) ** 1.25 : end, won = q.m && t >= 0, pop = won ? Math.exp(-t * 6) : 0, a = clamp((t + L + .15) / .12) * clamp((AFTER - t) / .3);
+    c.save(); c.beginPath(); c.rect(...box); c.clip(); c.globalAlpha = a; c.translate(x, y); const z = h * (1 + pop * .14); c.scale(z, z);
+    if (won) for (const [X, Y, R, k] of [[-.02, 0, .8, .22 + .3 * pop], [.13, -.4, .42, .4 + .6 * pop]]) { const g = c.createRadialGradient(X, Y, 0, X, Y, R); g.addColorStop(0, `rgba(60,255,90,${k})`); g.addColorStop(1, 'rgba(60,255,90,0)'); c.fillStyle = g; c.fillRect(X - R, Y - R, R * 2, R * 2); }
+    shape(c, 0, 1, .03); c.fillStyle = 'rgba(0,0,0,.55)'; c.fill(); shape(c, 0, 1); c.fillStyle = 'rgba(12,16,14,.8)'; c.fill();
+    const top = spot(1), low = spot(ZONE), g = c.createLinearGradient(low.x, low.y, top.x, top.y); g.addColorStop(0, won ? '#25c43a' : '#06240a'); g.addColorStop(won ? .5 : .75, won ? '#3dff5c' : '#1fa01c'); g.addColorStop(1, won ? '#8dff9b' : '#27c322'); shape(c, ZONE, 1); c.fillStyle = g; c.fill();
+    if (v > .01) { shape(c, 0, won ? ZONE + .02 : Math.min(v, ZONE)); if (won) { const f = c.createLinearGradient(0, .5, 0, -.3); f.addColorStop(0, '#f4fff5'); f.addColorStop(1, '#25c43a'); c.fillStyle = f; } else c.fillStyle = '#fff'; c.fill(); }
+    shape(c, 0, 1, .006); c.lineWidth = .016; c.lineJoin = 'round'; c.strokeStyle = won ? '#d5ffd9' : '#fff'; c.stroke();
+    if (won && t < .55) { const p = t / .55; c.globalAlpha = a * (1 - p); shape(c, 0, 1, .02 + .13 * p); c.lineWidth = .035 * (1 - p); c.strokeStyle = '#7dff8c'; c.stroke(); }
     c.restore();
   }
 
