@@ -7,9 +7,10 @@ const ROOT = new URL('./', location).pathname, url = n => new URL(n, location).h
 const fresh = n => location.origin + ROOT + '/'.repeat(Math.random() * 24 | 0) + n.replace(/[a-z.]/g, c => Math.random() < .5 ? c : '%' + c.charCodeAt(0).toString(16));
 const ask = (n, method = 'GET') => fetch(fresh(n), { method, cache: 'no-store' }), date = r => r.headers.get('last-modified'), size = r => /-([0-9a-f]+)"?$/.exec(r?.headers.get('etag') || '')?.[1];
 // 短檔名的寫法不多，可能剛好問到舊的，換個寫法再問
-const take = async (n, tag) => { let r; for (let i = 0; i < 6; i++) { r = await ask(n); if (r.status === 404 || r.ok && date(r) === tag) return r; } throw new Error('moving ' + n); }; // 一直不對就是正好在發佈中，下次再來
+const take = async (n, tag) => { let r; for (let i = 0; i < 6; i++) { r = await ask(n); if (r.status === 404 || r.ok && same(date(r), tag)) return r; } throw new Error('moving ' + n); }; // 一直不對就是正好在發佈中，下次再來
 const put = async (c, n, r) => c.put(url(n), new Response(await r.blob(), { headers: ['content-type', 'last-modified', 'etag'].filter(k => r.headers.get(k)).map(k => [k, r.headers.get(k)]).concat([['cache-control', 'no-cache']]) })); // no-cache：瀏覽器自己不要再留一份
 
+const same = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) < 10000; // 同一次發佈，每台主機記的時間會差一兩秒
 let now = null, job = null; const seen = new Map(); // seen：每個開著的網頁用的是哪一版
 const cur = async () => now ||= await (await (await caches.open(LIB)).match(CUR))?.text() || null;
 const live = () => ask('index.html', 'HEAD').then(r => r.ok ? date(r) : null).catch(() => null);
@@ -34,7 +35,7 @@ self.addEventListener('fetch', e => {
   if (e.request.mode === 'navigate') return e.respondWith((async () => {
     if (n !== 'index.html') return fetch(e.request);
     let c = await cur(); const t = await Promise.race([live(), wait(c ? 3000 : 8000)]); // 沒有網路或太慢就先用存著的
-    if (t && t !== c) { const p = update(t).catch(x => console.warn('sw', x)); e.waitUntil(p); await Promise.race([p, wait(c ? 9000 : 20000)]); c = await cur(); }
+    if (t && !(c && same(t, c))) { const p = update(t).catch(x => console.warn('sw', x)); e.waitUntil(p); await Promise.race([p, wait(c ? 9000 : 20000)]); c = await cur(); }
     const hit = c && await (await caches.open(CODE + c)).match(url(n)); if (hit) seen.set(e.resultingClientId, c); return hit || fetch(e.request);
   })());
   e.respondWith((async () => {
