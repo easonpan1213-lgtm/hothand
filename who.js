@@ -70,8 +70,10 @@ const Who = (() => {
   function guess(s) {
     if (s.who || s.solo || s.play || s.src === 'manual') return null; const t = { who: [], shots: s.shots.filter(q => q.s).map(q => ({ s: q.s, q })) }; if (t.shots.length < 6) return null;
     for (const q of t.shots) add(t, q); settle(t); const big = t.who.map((w, j) => w && mine(t, j).length >= Math.max(3, t.shots.length * .1) ? j : -1).filter(j => j >= 0);
-    return big.length > 1 && big.every(a => big.every(b => a === b || dist(t.who[a].c, t.who[b].c) > 28)) ? t : null;
+    return big.length > 1 && big.some(a => big.some(b => dist(t.who[a].c, t.who[b].c) > 28)) ? t : null;
   }
+  // 使用者說不只一個人：不管像不像都分。真的只看到一種衣服，就先放在同一個人，再一球一球改
+  function force(s) { delete s.solo; const t = { who: [], shots: s.shots.filter(q => q.s).map(q => ({ s: q.s, q })) }; for (const q of t.shots) add(t, q); if (t.shots.length) settle(t); if (!t.who.some(Boolean)) { t.who = [{ p: null, c: [] }]; t.shots = s.shots.map(q => ({ q, u: 0 })); s.who = t.who; for (const q of s.shots) q.u = 0; return; } split(s, t); }
   function split(s, t) { s.who = t.who; for (const q of t.shots) if (q.u != null) q.q.u = q.u; settle(s); }
   // 同一天剛一起投過：先記得那些人的衣服和名字
   function recent(s) { const o = Store.list().find(o => o.who && o.id !== s.id && Math.abs(s.start - o.start) < 4 * 36e5); return o ? o.who.filter(w => w?.p && w.c?.length).map(w => ({ p: w.p, c: w.c.slice() })) : []; }
@@ -99,6 +101,9 @@ const Who = (() => {
   // got：每一球的小圖。每個人用最像他平均顏色的那一張
   function keepPics(s, got) { s.who?.forEach((w, j) => { if (!w) return; const a = mine(s, j).filter(q => got.has(q)).sort((x, y) => dist(x.s, w.c) - dist(y.s, w.c))[0]; if (a && w.c.length) { const u = pics[key(s, j)] = got.get(a); if (u) Clips.thumb(key(s, j), u).catch(() => {}); } }); }
 
+  // 照片是之前從影片補的：每個人挑最像的那一球，找回那張
+  async function recall(s) { for (let j = 0; j < (s.who?.length || 0); j++) { const w = s.who[j]; if (!w?.c?.length || pics[key(s, j)]) continue; for (const q of mine(s, j).filter(q => q.s).sort((x, y) => dist(x.s, w.c) - dist(y.s, w.c)).slice(0, 5)) { const u = await Clips.getThumb(`${s.id}~q${q.t}`); if (u) { pics[key(s, j)] = u; await Clips.thumb(key(s, j), u).catch(() => {}); break; } } } }
+
   // 這是誰：選已有的球員或加新的。同一個人選兩次就合併
   function ask(s, j, done) {
     const d = $('#dlg'), c = Store.cfg, w = s.who[j], n = mine(s, j), set = id => { const o = s.who.findIndex((q, i) => q?.p === id && i !== j); if (o >= 0) join(s, j, o); else w.p = id; d.close(); done(); };
@@ -119,5 +124,5 @@ const Who = (() => {
       d.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { on = b.dataset.k === '1'; draw(); }); $('#wy').onclick = () => { if (on) s.who ||= recent(s); else delete s.who; d.close(); done(); }; };
     draw(); d.showModal();
   }
-  return { read, dist, add, settle, guess, split, recent, part, parts, all, find, name, face, faces, photo, keepPics, ask, give, setup, mine, colors };
+  return { read, dist, add, settle, guess, split, force, recall, recent, part, parts, all, find, name, face, faces, photo, keepPics, ask, give, setup, mine, colors };
 })();
