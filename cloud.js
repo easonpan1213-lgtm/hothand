@@ -28,7 +28,7 @@ const Cloud = (() => {
   // 登入成功：這台裝置上還沒有主人的紀錄併進帳號；如果是別的帳號留下的，先確定都上傳了才換
   async function enter(d) {
     const own = get('owner');
-    if (own && own !== d.localId) { if (Store.dirty.size || Store.dead.size) throw err('OTHER'); Store.wipe(); }
+    if (own && own !== d.localId) { if (Store.dirty.size || Store.dead.size) throw err('OTHER'); Drive.forget(); Store.wipe(); }
     user = { id: d.localId, mail: d.email || '', r: d.refreshToken }; tok = { id: d.idToken, end: Date.now() + (d.expiresIn || 3600) * 1000 }; cursor = null; full = 0; fail = null;
     if (!put('user', user)) { user = tok = null; throw err('FULL'); }
     if (own !== d.localId) { put('cursor', null); put('cfgseen', null); Store.adopt(); put('owner', d.localId); }
@@ -37,19 +37,28 @@ const Cloud = (() => {
   }
   async function leave() {
     await sync(true); if (Store.dirty.size || Store.dead.size) return toast(_('Some workouts haven’t been uploaded yet. Connect to the internet, then sign out.', '還有紀錄沒上傳完。請先連上網路，再登出。'));
-    user = tok = cursor = null; for (const k of ['user', 'owner', 'cursor', 'cfgseen']) put(k, null); Store.wipe(); location.hash = 'home'; route();
+    user = tok = cursor = null; for (const k of ['user', 'owner', 'cursor', 'cfgseen']) put(k, null); Drive.forget(); Store.wipe(); location.hash = 'home'; route();
   }
   // Google：整頁轉過去再轉回來，不開新視窗，iPhone 主畫面的圖示也能用
   const home = () => location.origin + location.pathname.replace(/index\.html$/, '');
   const rnd = () => [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('');
+  // 雲端硬碟的權限另外要，要用到影片備份時才問；then 是回來以後要接著做的事
+  function consent(scope, then) {
+    const g = { s: rnd(), t: Date.now(), then }; if (!put('google', g)) return;
+    location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: cfg.google, redirect_uri: home(), response_type: 'token', scope, state: g.s, login_hint: user.mail });
+  }
   function google() {
     const g = { s: rnd(), n: rnd(), t: Date.now() }; if (!put('google', g)) return;
     location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams({ client_id: cfg.google, redirect_uri: home(), response_type: 'id_token', scope: 'openid email', state: g.s, nonce: g.n, prompt: 'select_account' });
   }
   let back = null; // 從 Google 回來時網址後面帶著的登入結果，先收起來，免得留在網址上
-  if (on && /^#(.*&)?(id_token|error)=/.test(location.hash) && /[#&]state=/.test(location.hash)) { back = new URLSearchParams(location.hash.slice(1)); history.replaceState(null, '', location.pathname); }
+  if (on && /^#(.*&)?(id_token|access_token|error)=/.test(location.hash) && /[#&]state=/.test(location.hash)) { back = new URLSearchParams(location.hash.slice(1)); history.replaceState(null, '', location.pathname); }
   async function returned() {
     const q = back, g = get('google'); back = null; put('google', null); if (!q) return; note = '';
+    if (g?.then) { // 雲端硬碟的權限
+      const t = q.get('access_token'); if (user && t && q.get('state') === g.s && Date.now() - g.t < 36e5 && (q.get('scope') || '').split(' ').includes(Drive.SCOPE)) return Drive.granted(t, +q.get('expires_in') || 3600, g.then);
+      location.hash = g.then.startsWith('get:') ? g.then.slice(4) : 'me'; route(); return toast(_('Google Drive wasn’t connected. Allow access to back up videos.', '沒有連接到 Google 雲端硬碟。要允許存取，才能備份影片。'));
+    }
     try {
       const id = q.get('id_token'); if (!id) { if (q.get('error') !== 'access_denied') throw err('GOOGLE'); return; }
       const claim = JSON.parse(atob(id.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); if (!g || q.get('state') !== g.s || claim.nonce !== g.n || Date.now() - g.t > 36e5) throw err('GOOGLE');
@@ -137,5 +146,5 @@ const Cloud = (() => {
     setInterval(() => { if (user && !document.hidden && (left() || Date.now() - last > 60000)) sync(); }, 20000);
     addEventListener('online', () => sync()); document.addEventListener('visibilitychange', () => sync());
   }
-  return { on, gate, page, box, wire, kick, begin, get user() { return user; }, get waiting() { return !!back; } };
+  return { on, consent, google: on && cfg.google, gate, page, box, wire, kick, begin, get user() { return user; }, get waiting() { return !!back; } };
 })();

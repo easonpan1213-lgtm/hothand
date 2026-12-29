@@ -26,10 +26,10 @@ const Store = (() => {
   S.save = s => { if (s.base) s = s.base; s.up = next(s); S.all[s.id] = s; dirty.add(s.id); dead.delete(s.id); local(); later(s.id); };
   S.keep = local; // 只存在這台裝置，不算改過紀錄
   S.saveCfg = () => { S.cfg.up = next(S.cfg); put('cfg', S.cfg); dirty.add('cfg'); put('dirty', [...dirty]); later('cfg'); };
-  S.remove = id => { delete S.all[id]; dirty.delete(id); dead.add(id); local(); later(id); Clips.remove(id); };
+  S.remove = id => { delete S.all[id]; dirty.delete(id); dead.add(id); local(); later(id); Clips.remove(id); Drive.drop(id); };
   // ---- 給 cloud.js 用。代號：練習用自己的 id，動作檢查是 form:id，設定是 cfg ----
   Object.assign(S, { dirty, dead });
-  S.mark = (k, gone) => { if (gone) { dirty.delete(k); dead.add(k); } else { dead.delete(k); dirty.add(k); } S.marks(); later(k); };
+  S.mark = (k, gone) => { if (gone) { dirty.delete(k); dead.add(k); Drive.drop(k.split(':').pop()); } else { dead.delete(k); dirty.add(k); } S.marks(); later(k); };
   S.marks = () => { put('dirty', [...dirty]); put('dead', [...dead]); };
   S.of = k => k === 'cfg' ? S.cfg : k.startsWith('form:') ? Form.all[k.slice(5)] : S.all[k];
   S.upOf = k => S.of(k)?.up || 0;

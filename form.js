@@ -394,7 +394,7 @@ const Form = (() => {
       E('#fr').onclick = () => { const d = E('#dlg'); d.innerHTML = `<h2>${_('Whose form is this?', '這是誰的動作？')}</h2><form id="nf" style="margin-top:14px"><input id="ni" maxlength="30" aria-label="${_('Name', '名字')}" value="${h(s.name)}"><div class="acts"><button class="pri">${_('Save', '儲存')}</button><button type="button" id="nx">${_('Cancel', '取消')}</button></div></form>`; E('#nx').onclick = () => d.close(); E('#nf').onsubmit = e => { e.preventDefault(); s.name = E('#ni').value.trim(); d.close(); put2(); }; d.showModal(); };
       U.sure(E('#fd'), U.again(), () => { remove(s.id); location.hash = 'form'; }); if (E('.shots')) E('.shots').onclick = e => { const b = e.target.closest('[data-i]'); if (b) view(s, +b.dataset.i); };
       const box = E('#fOv'), T = await tracks(s.id), svg = overlay(s, T); if (box?.isConnected && svg) { box.hidden = false; box.children[1].innerHTML = svg; }
-      const b = await Clips.get(s.id); if (!b || !E('#fs')) return; const type = (b.type || 'video/mp4').split(';')[0], f = new File([b], `hothand-form-${new Date(s.start).toLocaleDateString('sv')}.${/webm/.test(type) ? 'webm' : /quicktime/.test(type) ? 'mov' : 'mp4'}`, { type });
+      const b = await Clips.get(s.id); if (!E('#fs')) return; if (!b) return Drive.offer(E('#fs').parentElement.parentElement, s); const type = (b.type || 'video/mp4').split(';')[0], f = new File([b], `hothand-form-${new Date(s.start).toLocaleDateString('sv')}.${/webm/.test(type) ? 'webm' : /quicktime/.test(type) ? 'mov' : 'mp4'}`, { type });
       E('#fs').hidden = E('#fa').hidden = false; E('#fs').onclick = () => U.sendFile(f); E('#fa').onclick = () => open('file', f, s); if (E('#fv0')) E('#fv0').src = URL.createObjectURL(b);
     },
   };
