@@ -73,7 +73,7 @@ const Who = (() => {
     return big.length > 1 && big.some(a => big.some(b => dist(t.who[a].c, t.who[b].c) > 28)) ? t : null;
   }
   // 使用者說不只一個人：不管像不像都分。真的只看到一種衣服，就先放在同一個人，再一球一球改
-  function force(s) { delete s.solo; const t = { who: [], shots: s.shots.filter(q => q.s).map(q => ({ s: q.s, q })) }; for (const q of t.shots) add(t, q); if (t.shots.length) settle(t); if (!t.who.some(Boolean)) { t.who = [{ p: null, c: [] }]; t.shots = s.shots.map(q => ({ q, u: 0 })); s.who = t.who; for (const q of s.shots) q.u = 0; return; } split(s, t); }
+  function force(s) { delete s.solo; const t = { who: [], shots: s.shots.filter(q => q.s).map(q => ({ s: q.s, q })) }; for (const q of t.shots) add(t, q); if (t.shots.length) settle(t); if (!t.who.some(Boolean)) { t.who = [{ p: null, c: [] }]; t.shots = s.shots.map(q => ({ q, u: 0 })); s.who = t.who; s.ct = 1e6; for (const q of s.shots) q.u = 0; return; } split(s, t); }
   function split(s, t) { s.who = t.who; for (const q of t.shots) if (q.u != null) q.q.u = q.u; settle(s); }
   // 同一天剛一起投過：先記得那些人的衣服和名字
   function recent(s) { const o = Store.list().find(o => o.who && o.id !== s.id && Math.abs(s.start - o.start) < 4 * 36e5); return o ? o.who.filter(w => w?.p && w.c?.length).map(w => ({ p: w.p, c: w.c.slice() })) : []; }

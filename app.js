@@ -55,7 +55,7 @@ const whoHTML = s => {
 };
 const whoWire = (s, sv) => {
   Who.faces(s.base || s, V); V.querySelectorAll('[data-who]').forEach(b => b.onclick = () => Who.ask(s, +b.dataset.who, sv)); if ($('#wn1')) $('#wn1').onclick = () => Who.ask(s.base, s.at, () => { Store.save(s); s.base.who[s.at] ? route() : location.hash = s.base.id; });
-  const apart = f => async () => { f(); if (Live.maybe?.id === s.id) Who.keepPics(s, Live.maybe.pics); await Who.recall(s); sv(); }; if ($('#wF')) $('#wF').onclick = apart(() => Who.force(s));
+  const apart = f => async () => { f(); if (Live.maybe?.id === s.id) Who.keepPics(s, Live.maybe.pics); await Who.recall(s); if (location.hash.slice(1) !== s.id) { Store.save(s); location.hash = s.id; } else sv(); }; if ($('#wF')) $('#wF').onclick = apart(() => Who.force(s));
   if ($('#wY')) { $('#wY').onclick = apart(() => Who.split(s, Who.guess(s))); $('#wN').onclick = () => { s.solo = 1; sv(); }; }
 };
 const guideCard = () => `<h2>${_('Where you put the camera decides what it can track', '鏡頭放哪裡，決定測得到什麼')}</h2>${guideHTML()}`;
@@ -184,7 +184,7 @@ const views = {
     ${arcsSVG(sh) ? `<section class="sec"><h2>${_('Ball paths', '投籃軌跡')}</h2>${arcsSVG(sh)}<div class="key"><span><i style="background:#ff2b2b"></i>${_('Make, solid', '命中（實線）')}</span><span><i style="background:#ff9a9a"></i>${_('Miss, dashed', '沒進（虛線）')}</span></div></section>` : ''}</div>
     <section id="flg" class="sec" hidden></section>
     <section class="sec" ${sh.length || runs.length ? '' : 'hidden'}><h2>${_('Timeline', '時間軸')}</h2>${ub ? `<p class="mut" style="margin-bottom:8px">${_(`${shotsN(ub)} marked not sure. Tap to confirm or fix.`, `有 ${ub} 球判斷不確定，點進去可以確認或修改。`)}</p>` : ''}<div class="shots">${[...sh.map((q, i) => ({ t: q.t, h: `<button class="row" data-i="${i}"><div><p><b>${i + 1}</b>  ${Moves.title(c, q) || areaName(c, q)}${q.g && !q.w ? _(' (estimated)', '（推估）') : ''}</p><small class="mut">${[clock(q.t), G && h(Who.name(s, q.u)), q.w && areaName(c, q) + (q.g ? _(' (estimated)', '（推估）') : ''), q.n != null && (q.n || q.w > 1) && Moves.drib(q.n), !q.m && Miss.title(q.i), q.a && _(`Arc ${q.a}°`, `入射 ${q.a}°`), q.r && _(`Release ${q.r}s`, `出手 ${q.r} 秒`)].filter(Boolean).join(' · ')}</small></div><div>${q.c < .6 ? `<span class="tag q">${_('Not sure', '不確定')}</span> ` : ''}<span class="tag ${q.m ? 'i' : 'o'}">${mm(q.m)}</span></div></button>` })), ...runs.map(r => ({ t: r.t, h: `<div class="row run"><div><p>${Moves.drib(r.n)}</p><small class="mut">${[clock(r.t), r.n > 1 && dur(Math.max(1, r.to - r.t)), _('No shot', '沒有出手')].filter(Boolean).join(' · ')}</small></div></div>` }))].sort((x, y) => x.t - y.t).map(r => r.h).join('')}</div></section>
-    <div class="acts" style="margin-top:28px">${demo ? `<button class="pri" id="go">${_('Start practice', '開始練習')}</button>` : s.base ? '' : `${!s.who && !s.play && s.src !== 'manual' && sh.length > 1 && !Fill.crewNote(s.id) && !Who.guess(s) ? `<button id="wF">${_('More than one shooter', '不只一個人在投')}</button>` : ''}<button id="del">${_('Delete workout', '刪除這次練習')}</button>`}</div></div></div>`;
+    <div class="acts" style="margin-top:28px">${demo ? `<button class="pri" id="go">${_('Start practice', '開始練習')}</button>` : s.base ? '' : `${!s.who && !s.play && s.src !== 'manual' && sh.length > 1 && !Who.guess(s) ? `<button id="wF" data-id="${h(s.id)}" ${Fill.crewWait(s.id) ? 'hidden' : ''}>${_('More than one shooter', '不只一個人在投')}</button>` : ''}<button id="del">${_('Delete workout', '刪除這次練習')}</button>`}</div></div></div>`;
     Coach.wire(s, U);
     if ($('#rp')) {
       const M = Miss.count(sh);
@@ -398,7 +398,7 @@ let shown = '';
 self.route = function route() {
   if (location.hash.startsWith('#j=')) Duo.invite(location.hash.slice(3));
   const out = Cloud.gate(); document.body.classList.toggle('out', out); if (out) { document.body.classList.remove('hm'); document.documentElement.lang = _('en', 'zh-Hant'); scrollTo(0, 0); shown = 'login'; return Cloud.page(V, langSeg(), onLang); }
-  const k = location.hash.slice(1) || 'home', y = scrollY, v = views[k] && k !== 'sess' ? k : null; document.documentElement.lang = _('en', 'zh-Hant');
+  Fill.mend(); const k = location.hash.slice(1) || 'home', y = scrollY, v = views[k] && k !== 'sess' ? k : null; document.documentElement.lang = _('en', 'zh-Hant');
   $('#nav').innerHTML = [['home', _('Home', '首頁')], ['log', _('Workouts', '紀錄')], 0, ['progress', _('Progress', '進步')], ['me', _('Me', '我的')]].map(q => q ? `<a href="#${q[0]}" ${(v || (Who.find(k) || Form.get(k) ? 'log' : '')) === q[0] ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24">${I[q[0]]}</svg><span>${q[1]}</span></a>` : `<button id="nb"><i></i><span>${_('Start', '開始')}</span></button>`).join(''); $('#nb').onclick = start;
   document.body.classList.toggle('hm', !(k === 'demo' && Live.demoSession) && !Who.find(k) && !Form.get(k) && (v || 'home') === 'home');
   if (k === 'demo' && Live.demoSession) views.sess(Live.demoSession, true); else if (Who.find(k)) views.sess(Who.find(k)); else if (Form.get(k)) Form.views.one(V, U, Form.get(k)); else views[v || 'home']();
