@@ -70,7 +70,7 @@ const Fill = (() => {
     try {
       const all = s.shots.filter(q => !q.h);
       for (const q of all) {
-        if (q.fm) continue; if (!still()) return; if (Store.all[s.id] !== s) return; now = { id: s.id, n: all.filter(z => z.fm).length, of: all.length }; say(); // 紀錄被刪掉或換新就停
+        if (q.fm) continue; if (!still() || urgent(null)) return; if (Store.all[s.id] !== s) return; now = { id: s.id, n: all.filter(z => z.fm).length, of: all.length }; say(); // 紀錄被刪掉或換新就停
         localStorage.setItem(KEY, JSON.stringify([s.id, q.t])); let m = {}; const t = local(q.t, cut); if (t != null) try { m = await shot(F, s, q, t); } catch (e) { console.warn('fill', e); }
         localStorage.removeItem(KEY); if (Store.all[s.id] !== s) return; q.fm = m; did = true; Store.keep(); await nap(30);
       }
@@ -80,15 +80,23 @@ const Fill = (() => {
   // ---- 是誰投的 ----
   // 還沒有「多人一起投」時的練習沒記下球衣顏色：把影片在背景重看一遍，照時間對上原本的每一球，補上顏色。只加顏色，進沒進和站位都不碰
   // s.ct：看到影片的第幾秒，關掉網頁再打開會接著看；看完是 END
-  const END = 1e6, TRY = 'hh:crew'; let crewed = null;
+  const at = id => location.hash.slice(1).split('~')[0] === id;
+  const END = 1e6, TRY = 'hh:crew'; let crewed = null; const why = {}; // why：這次為什麼沒辦法看影片
   const wantCrew = s => s.src !== 'manual' && s.src !== 'demo' && s.view && !s.who && !s.solo && !s.play && s.ct !== END && !skip.has('c' + s.id) && s.shots.filter(q => !q.h).length > 5 && !s.shots.some(q => q.s && s.ct == null);
+  // 使用者正打開著、還沒看過影片的那次：其他的先停下來讓它
+  const urgent = id => { const k = location.hash.slice(1).split('~')[0], s = k !== id && Store.all[k]; return !!s && wantCrew(s); };
+  // 還沒看影片就按了「不只一個人在投」的，會變成全部算同一個人、也沒有照片：還原，讓影片重新看過
+  function mend() { for (const s of Object.values(Store.all)) if (s.who && s.ct !== END && s.src !== 'manual' && s.shots.length && s.who.filter(Boolean).length === 1 && s.who.every(w => !w?.c?.length) && !s.shots.some(q => q.s || q.uh)) { const p = s.who.find(Boolean).p; if (p) s.player = p; delete s.who; for (const q of s.shots) delete q.u; Store.save(s); } }
   async function crew(s) {
-    const id = s.id, no = () => skip.add('c' + id); if (!await Clips.has(id)) return no(); const cut = await Clips.cut(id), blob = await Clips.get(id); if (!blob) return no(); await Pose.load();
+    const id = s.id, no = (r = 'bad') => { why[id] = r; skip.add('c' + id); if (at(id)) Store.on(); }; if (!await Clips.has(id)) return no('none'); crewed = { id, at: 0, of: 0 }; say(); let lock = null;
+    try { if (at(id)) lock = await navigator.wakeLock?.request('screen').catch(() => null); await watch(s, id, no); } finally { crewed = null; lock?.release().catch(() => {}); say(); } // 看影片時別讓螢幕自己關掉
+  }
+  async function watch(s, id, no) { const cut = await Clips.cut(id), blob = await Clips.get(id); if (!blob) return no('none'); await Pose.load();
     const was = JSON.parse(localStorage.getItem(TRY) || 'null'), n = was?.id === id && was.t === (s.ct || 0) ? was.n + 1 : 1; localStorage.setItem(TRY, JSON.stringify({ id, t: s.ct || 0, n })); // 每次都在同一個地方被關掉，就不再試
     const finish = () => { s.ct = END; localStorage.removeItem(TRY); Store.save(s); }; if (n > 3) return finish();
     const F = await open(blob); if (!F) return no(); const { reel, W, H } = F, w = W < H ? Math.min(W, 720) : Math.min(W, 960), h = Math.round(w * H / W), v = { ...s.view }, court = s.court;
     const T = s.shots.filter(q => !q.h).map(q => ({ t: q.t, u: local(q.t, cut), o: q.o || [0, 0] })).filter(q => q.u != null).sort((a, b) => a.u - b.u), last = T.at(-1)?.u ?? 0, done = new Set(), jobs = new Set(); let eng = null, dead = false, moved = null, run = 0, seen = 0, alive = true;
-    const ok = () => alive && !dead && !Live.on && !Form.on && Store.all[id] === s && !s.who && !s.solo;
+    const ok = () => alive && !dead && !Live.on && !Form.on && Store.all[id] === s && !s.who && !s.solo && !urgent(id);
     const near = t => T.find(q => q.u > t - 1) || T.at(-1), rimAt = t => { const { o } = near(t), x = (v.cx + o[0]) * w, y = (v.cy + o[1]) * h, r = v.r * w; return [[x - r, y], [x + r, y]]; };
     const got = o => {
       if (o.id !== run) return; seen = o.t; if (o.moved) moved ??= o.t; const e = o.shot; if (!e?.look) return;
@@ -102,7 +110,7 @@ const Fill = (() => {
       if (!ok()) return; const R = hit ? hit.rim : rim; eng.init({ id: ++run, fresh: run === 1, W: w, H: h, tier: hit ? 'full' : 'basic', rim: R, lane: hit ? hit.lane : null, est: null, cam: null, acam: hit ? hit.cam : null, court: COURTS[court], web: false, side: 0, net: Store.cfg.net, place: !!hit, men: false, all: 1 }); moved = null;
     }
     try {
-      eng = Engine.start(got, () => { dead = true; }); crewed = { id, at: 0, of: last }; let t = Math.max(0, (s.ct || 0) - 8, (T[0]?.u || 0) - 8); if (s.ct) T.filter(q => q.u < s.ct).forEach(q => done.add(q)); await aim(t, 5); let mark = 0;
+      eng = Engine.start(got, () => { dead = true; }); crewed = { id, at: s.ct || 0, of: last }; let t = Math.max(0, (s.ct || 0) - 8, (T[0]?.u || 0) - 8); if (s.ct) T.filter(q => q.u < s.ct).forEach(q => done.add(q)); await aim(t, 5); let mark = 0;
       for (let again = true; again && ok();) {
         again = false;
         for await (const q of reel.from(t)) {
@@ -115,8 +123,8 @@ const Fill = (() => {
         if (again) await aim(t, 1);
       }
       if (ok()) got((await eng.end()) || {}); await Promise.allSettled([...jobs]); if (!ok()) { if (dead) no(); return; } finish(); const g = Who.guess(s);
-      if (g && location.hash.slice(1) !== id) toast(_(`${when(s.start)}: it looks like ${g.who.filter(Boolean).length} people were shooting. Open it to separate them.`, `${when(s.start)} 的練習看起來有 ${g.who.filter(Boolean).length} 個人在投，打開那次練習就能分開記。`));
-    } finally { alive = false; eng?.stop(); F.close(); crewed = null; if (location.hash === '#' + id && still()) Store.on(); }
+      if (g && !at(id)) toast(_(`${when(s.start)}: it looks like ${g.who.filter(Boolean).length} people were shooting. Open it to separate them.`, `${when(s.start)} 的練習看起來有 ${g.who.filter(Boolean).length} 個人在投，打開那次練習就能分開記。`));
+    } finally { alive = false; localStorage.removeItem(TRY); eng?.stop(); F.close(); crewed = null; if (at(id) && still()) Store.on(); }
   }
 
   // 檢查動作的舊紀錄：骨架都存著，重算很快；有影片才看得出鏡頭有沒有動，落地偏移才算得準
@@ -135,20 +143,29 @@ const Fill = (() => {
     } finally { F?.close(); }
   }
 
-  const crewNote = id => crewed?.id === id ? _(`Checking the video to see who took each shot: ${Math.min(99, Math.round(crewed.at / (crewed.of || 1) * 100))}%. Keep this page open.`, `正在從影片看每一球是誰投的：${Math.min(99, Math.round(crewed.at / (crewed.of || 1) * 100))}%。請先讓網頁開著。`) : '';
-  const say = () => { const c = document.querySelector('#crewN'); if (c) { c.textContent = crewNote(c.dataset.id); c.hidden = !c.textContent; } const e = document.querySelector('#fill'); if (e) e.textContent = note(e.dataset.id); };
+  const pctOf = c => c.of ? Math.min(99, Math.round(c.at / c.of * 100)) : 0;
+  // 這次練習分人的進度或結果。wait 是還在等，這時候先不要讓人手動分
+  const crewWait = id => { const s = Store.all[id]; return !!s && (crewed?.id === id || wantCrew(s)); };
+  function crewNote(id) {
+    const s = Store.all[id]; if (!s || s.who) return ''; if (crewed?.id === id) return _(`Checking the video to see who took each shot: ${pctOf(crewed)}%. Keep this page open.`, `正在從影片看每一球是誰投的：${pctOf(crewed)}%。請先讓這一頁開著。`);
+    if (why[id] === 'none') return s.shots.some(q => q.s) ? '' : _('The video of this workout isn’t in this browser, so hothand can’t tell who took each shot. Open it where it was filmed.', '這個瀏覽器裡沒有這次的影片，所以看不出每一球是誰投的。請從當初錄影的地方打開（Safari 和主畫面圖示是分開存的）。');
+    if (why[id] === 'bad') return _('The video couldn’t be read in the background. To separate shooters, tap Analyse again below and turn on Group.', '這支影片沒辦法在背景看。想分人的話，請按下面的「重新分析」，再打開「多人一起投」。');
+    if (wantCrew(s)) return _('Getting ready to check the video to see who took each shot…', '準備從影片看每一球是誰投的…');
+    if (s.ct === END && !s.solo) { const n = s.shots.filter(q => q.s).length; return _(`Video checked. Clothing was clear on ${n} of ${s.shots.length} shots, and it looks like one shooter.`, `影片看過了，${s.shots.length} 球裡有 ${n} 球看得清楚衣服，看起來是同一個人在投。`); } return '';
+  }
+  const say = () => { const f = document.querySelector('#wF'); if (f) f.hidden = crewWait(f.dataset.id); const c = document.querySelector('#crewN'); if (c) { c.textContent = crewNote(c.dataset.id); c.hidden = !c.textContent; } const e = document.querySelector('#fill'); if (e) e.textContent = note(e.dataset.id); };
   const note = id => now?.id === id ? _(`Measuring your form from the video: ${now.n} of ${now.of} shots. You can keep using the app.`, `正在從影片補算投籃動作：${now.n}／${now.of} 球。可以繼續用，不用等。`) : '';
   async function run() {
     if (on) return; on = true;
     try {
       const bad = JSON.parse(localStorage.getItem(KEY) || 'null'); if (bad) { localStorage.removeItem(KEY); const q = Store.all[bad[0]]?.shots.find(z => z.t === bad[1]); if (q && !q.fm) { q.fm = {}; Store.keep(); } } // 上次補到這球時網頁被關掉：跳過它，免得一直卡在同一球
       for (;;) {
-        await idle(); const f = Form.list().find(oldForm); if (f) { try { await form(f); } catch (e) { console.warn('fill', e); skip.add(f.id); } if (!f.six) await nap(1500); continue; }
-        const here = location.hash.slice(1), c = Object.values(Store.all).filter(wantCrew).sort((a, b) => (b.id === here) - (a.id === here) || b.start - a.start)[0]; if (c) { try { await crew(c); } catch (e) { console.warn('crew', e); skip.add('c' + c.id); } await nap(300); continue; } // 正在看的那次先補
+        await idle(); mend(); const f = Form.list().find(oldForm); if (f) { try { await form(f); } catch (e) { console.warn('fill', e); skip.add(f.id); } if (!f.six) await nap(1500); continue; }
+        for (const id in why) if (why[id] === 'none' && await Clips.has(id)) { delete why[id]; skip.delete('c' + id); } const here = location.hash.slice(1).split('~')[0], c = Object.values(Store.all).filter(wantCrew).sort((a, b) => (b.id === here) - (a.id === here) || b.start - a.start)[0]; if (c) { try { await crew(c); } catch (e) { console.warn('crew', e); skip.add('c' + c.id); } await nap(300); continue; } // 正在看的那次先補
         const s = Object.values(Store.all).filter(want).sort((a, b) => b.start - a.start)[0]; if (!s) break; try { await workout(s); } catch (e) { console.warn('fill', e); skip.add(s.id); }
       }
     } catch (e) { console.warn('fill', e); } on = false;
   }
   const kick = () => { clearTimeout(timer); timer = setTimeout(run, 2500); };
-  return { kick, clean, note, crewNote, shot, open, get busy() { return on; } };
+  return { kick, clean, note, crewNote, crewWait, mend, shot, open, get busy() { return on; } };
 })();
