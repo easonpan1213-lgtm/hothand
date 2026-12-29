@@ -1,4 +1,4 @@
-// 舊紀錄自動補上新的動作指標：打開網站後在背景一球一球補，只加動作數字，進沒進、站位、球員都不碰
+// 舊紀錄自動補上新的動作指標：打開網站後在背景一球一球補，只加動作數字和投籃者的衣服顏色，進沒進、站位都不碰
 // 檢查動作的紀錄用存下來的骨架重算；一般練習的紀錄從影片重看出手前後。沒有影片、看不清楚的就留白
 const Fill = (() => {
   const NUM = ['r', 'k', 'e', 'x', 'l', 's', 'h', 'j', 'u', 'w', 'df', 'ds'], KEY = 'hh:fill', skip = new Set(); let on = false, now = null, timer = 0;
@@ -77,6 +77,48 @@ const Fill = (() => {
     } finally { F.close(); now = null; if (did && Store.all[s.id] === s) Store.save(s); say(); if (location.hash.slice(1).split('~')[0] === s.id) Store.on(); }
   }
 
+  // ---- 是誰投的 ----
+  // 還沒有「多人一起投」時的練習沒記下球衣顏色：把影片在背景重看一遍，照時間對上原本的每一球，補上顏色。只加顏色，進沒進和站位都不碰
+  // s.ct：看到影片的第幾秒，關掉網頁再打開會接著看；看完是 END
+  const END = 1e6, TRY = 'hh:crew'; let crewed = null;
+  const wantCrew = s => s.src !== 'manual' && s.src !== 'demo' && s.view && !s.who && !s.solo && !s.play && s.ct !== END && !skip.has('c' + s.id) && s.shots.filter(q => !q.h).length > 5 && !s.shots.some(q => q.s && s.ct == null);
+  async function crew(s) {
+    const id = s.id, no = () => skip.add('c' + id); if (!await Clips.has(id)) return no(); const cut = await Clips.cut(id), blob = await Clips.get(id); if (!blob) return no(); await Pose.load();
+    const was = JSON.parse(localStorage.getItem(TRY) || 'null'), n = was?.id === id && was.t === (s.ct || 0) ? was.n + 1 : 1; localStorage.setItem(TRY, JSON.stringify({ id, t: s.ct || 0, n })); // 每次都在同一個地方被關掉，就不再試
+    const finish = () => { s.ct = END; localStorage.removeItem(TRY); Store.save(s); }; if (n > 3) return finish();
+    const F = await open(blob); if (!F) return no(); const { reel, W, H } = F, w = W < H ? Math.min(W, 720) : Math.min(W, 960), h = Math.round(w * H / W), v = { ...s.view }, court = s.court;
+    const T = s.shots.filter(q => !q.h).map(q => ({ t: q.t, u: local(q.t, cut), o: q.o || [0, 0] })).filter(q => q.u != null).sort((a, b) => a.u - b.u), last = T.at(-1)?.u ?? 0, done = new Set(), jobs = new Set(); let eng = null, dead = false, moved = null, run = 0, seen = 0, alive = true;
+    const ok = () => alive && !dead && !Live.on && !Form.on && Store.all[id] === s && !s.who && !s.solo;
+    const near = t => T.find(q => q.u > t - 1) || T.at(-1), rimAt = t => { const { o } = near(t), x = (v.cx + o[0]) * w, y = (v.cy + o[1]) * h, r = v.r * w; return [[x - r, y], [x + r, y]]; };
+    const got = o => {
+      if (o.id !== run) return; seen = o.t; if (o.moved) moved ??= o.t; const e = o.shot; if (!e?.look) return;
+      const k = T.filter(q => !done.has(q) && Math.abs(q.u - e.t0) < .8).sort((a, b) => Math.abs(a.u - e.t0) - Math.abs(b.u - e.t0))[0]; if (!k) return; done.add(k);
+      const j = Who.read(e.look).then(r => { const q = r && Store.all[id]?.shots.find(q => q.t === k.t); if (!q || q.s) return; q.s = r.s; return Clips.thumb(`${id}~q${q.t}`, Who.photo(r)); }).catch(x => console.warn('crew', x)).finally(() => jobs.delete(j)); jobs.add(j); // 紀錄可能剛從雲端換過內容，所以用時間找回那一球
+    };
+    // 對準：用存下來的籃框位置；看得到球場線就一起用，才推得出人站在哪裡
+    async function aim(t, tries) {
+      const rim = rimAt(t), r = v.r * w, m = [(rim[0][0] + rim[1][0]) / 2, rim[0][1]]; let hit = null;
+      for (let i = 0; i < tries && !hit && ok(); i++) for await (const q of reel.from(i ? near(t).u + i * 2.6 : t)) { try { const [cv, c] = pane(w, h); Engine.paint(c, q.f, q.r); const z = await Engine.line(c.getImageData(0, 0, w, h).data, w, h, { courts: COURTS, own: court, all: [court], one: true }), g = z?.f.rim; if (g && z.a?.good && Math.hypot((g[0][0] + g[1][0]) / 2 - m[0], (g[0][1] + g[1][1]) / 2 - m[1]) < 2 * r) hit = z.a; } catch (e) { console.warn('crew', e); i = tries; } finally { q.f.close(); } break; }
+      if (!ok()) return; const R = hit ? hit.rim : rim; eng.init({ id: ++run, fresh: run === 1, W: w, H: h, tier: hit ? 'full' : 'basic', rim: R, lane: hit ? hit.lane : null, est: null, cam: null, acam: hit ? hit.cam : null, court: COURTS[court], web: false, side: 0, net: Store.cfg.net, place: !!hit, men: false, all: 1 }); moved = null;
+    }
+    try {
+      eng = Engine.start(got, () => { dead = true; }); crewed = { id, at: 0, of: last }; let t = Math.max(0, (s.ct || 0) - 8, (T[0]?.u || 0) - 8); if (s.ct) T.filter(q => q.u < s.ct).forEach(q => done.add(q)); await aim(t, 5); let mark = 0;
+      for (let again = true; again && ok();) {
+        again = false;
+        for await (const q of reel.from(t)) {
+          let sent = false; try {
+            if (q.t > last + 6) break; while (ok() && !(sent = still() && eng.wait < 10 && jobs.size < 6 && eng.frame(q.f, q.t, q.r))) await nap(still() ? 6 : 400);
+          } finally { if (!sent) q.f.close(); }
+          if (!sent) break; if (moved != null) { t = q.t + .3; again = true; break; }
+          if (performance.now() - mark > 1500) { mark = performance.now(); crewed.at = seen; say(); if (seen > (s.ct || 0) + 12) { s.ct = Math.floor(seen) - 5; Store.keep(); } }
+        }
+        if (again) await aim(t, 1);
+      }
+      if (ok()) got((await eng.end()) || {}); await Promise.allSettled([...jobs]); if (!ok()) { if (dead) no(); return; } finish(); const g = Who.guess(s);
+      if (g && location.hash.slice(1) !== id) toast(_(`${when(s.start)}: it looks like ${g.who.filter(Boolean).length} people were shooting. Open it to separate them.`, `${when(s.start)} 的練習看起來有 ${g.who.filter(Boolean).length} 個人在投，打開那次練習就能分開記。`));
+    } finally { alive = false; eng?.stop(); F.close(); crewed = null; if (location.hash === '#' + id && still()) Store.on(); }
+  }
+
   // 檢查動作的舊紀錄：骨架都存著，重算很快；有影片才看得出鏡頭有沒有動，落地偏移才算得準
   const oldForm = s => !s.six && s.shots.length && !skip.has(s.id);
   async function form(s) {
@@ -93,7 +135,8 @@ const Fill = (() => {
     } finally { F?.close(); }
   }
 
-  const say = () => { const e = document.querySelector('#fill'); if (e) e.textContent = note(e.dataset.id); };
+  const crewNote = id => crewed?.id === id ? _(`Checking the video to see who took each shot: ${Math.min(99, Math.round(crewed.at / (crewed.of || 1) * 100))}%. Keep this page open.`, `正在從影片看每一球是誰投的：${Math.min(99, Math.round(crewed.at / (crewed.of || 1) * 100))}%。請先讓網頁開著。`) : '';
+  const say = () => { const c = document.querySelector('#crewN'); if (c) { c.textContent = crewNote(c.dataset.id); c.hidden = !c.textContent; } const e = document.querySelector('#fill'); if (e) e.textContent = note(e.dataset.id); };
   const note = id => now?.id === id ? _(`Measuring your form from the video: ${now.n} of ${now.of} shots. You can keep using the app.`, `正在從影片補算投籃動作：${now.n}／${now.of} 球。可以繼續用，不用等。`) : '';
   async function run() {
     if (on) return; on = true;
@@ -101,10 +144,11 @@ const Fill = (() => {
       const bad = JSON.parse(localStorage.getItem(KEY) || 'null'); if (bad) { localStorage.removeItem(KEY); const q = Store.all[bad[0]]?.shots.find(z => z.t === bad[1]); if (q && !q.fm) { q.fm = {}; Store.keep(); } } // 上次補到這球時網頁被關掉：跳過它，免得一直卡在同一球
       for (;;) {
         await idle(); const f = Form.list().find(oldForm); if (f) { try { await form(f); } catch (e) { console.warn('fill', e); skip.add(f.id); } if (!f.six) await nap(1500); continue; }
+        const here = location.hash.slice(1), c = Object.values(Store.all).filter(wantCrew).sort((a, b) => (b.id === here) - (a.id === here) || b.start - a.start)[0]; if (c) { try { await crew(c); } catch (e) { console.warn('crew', e); skip.add('c' + c.id); } await nap(300); continue; } // 正在看的那次先補
         const s = Object.values(Store.all).filter(want).sort((a, b) => b.start - a.start)[0]; if (!s) break; try { await workout(s); } catch (e) { console.warn('fill', e); skip.add(s.id); }
       }
     } catch (e) { console.warn('fill', e); } on = false;
   }
   const kick = () => { clearTimeout(timer); timer = setTimeout(run, 2500); };
-  return { kick, clean, note, shot, open, get busy() { return on; } };
+  return { kick, clean, note, crewNote, shot, open, get busy() { return on; } };
 })();
