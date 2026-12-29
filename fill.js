@@ -66,15 +66,15 @@ const Fill = (() => {
   }
   const want = s => s.src !== 'manual' && s.src !== 'demo' && !skip.has(s.id) && s.shots.some(q => !q.fm && !q.h);
   async function workout(s) {
-    if (!await Clips.has(s.id)) return skip.add(s.id); const blob = await Clips.get(s.id), cut = await Clips.cut?.(s.id) || null; if (!blob) return skip.add(s.id); await Pose.load(); const F = await open(blob); if (!F) return skip.add(s.id);
+    if (!await Clips.has(s.id)) return skip.add(s.id); const blob = await Clips.get(s.id), cut = await Clips.cut?.(s.id) || null; if (!blob) return skip.add(s.id); await Pose.load(); const F = await open(blob); if (!F) return skip.add(s.id); let did = false;
     try {
       const all = s.shots.filter(q => !q.h);
       for (const q of all) {
         if (q.fm) continue; if (!still()) return; if (Store.all[s.id] !== s) return; now = { id: s.id, n: all.filter(z => z.fm).length, of: all.length }; say(); // 紀錄被刪掉或換新就停
         localStorage.setItem(KEY, JSON.stringify([s.id, q.t])); let m = {}; const t = local(q.t, cut); if (t != null) try { m = await shot(F, s, q, t); } catch (e) { console.warn('fill', e); }
-        localStorage.removeItem(KEY); if (Store.all[s.id] !== s) return; q.fm = m; Store.keep(); await nap(30);
+        localStorage.removeItem(KEY); if (Store.all[s.id] !== s) return; q.fm = m; did = true; Store.keep(); await nap(30);
       }
-    } finally { F.close(); now = null; say(); if (location.hash.slice(1).split('~')[0] === s.id) Store.on(); }
+    } finally { F.close(); now = null; if (did && Store.all[s.id] === s) Store.save(s); say(); if (location.hash.slice(1).split('~')[0] === s.id) Store.on(); }
   }
 
   // 檢查動作的舊紀錄：骨架都存著，重算很快；有影片才看得出鏡頭有沒有動，落地偏移才算得準
@@ -88,7 +88,8 @@ const Fill = (() => {
         const f = tr.map(z => { const n = Form.around(z.p.map(p => [p[0] / 1000, p[1] / 1000, p[2]]), { x: 0, y: 0, s: 1 }); return { ...z, b: n ? { x: n.x * 1000, y: n.y * 1000, s: n.s * 1000 } : null }; }), ok = f.filter(z => z.b); if (ok.length < 8) continue;
         const m = Form.analyse(ok, Form.leave(ok, 0), !!s.right, cams?.length ? Form.mask(cams, ok) : null); if (m) { if (m.h == null && q.h < 1.4) delete q.h; Object.assign(q, clean(m)); } // 舊版會把錄到的長度當成停留時間，量不到就留白
       }
-      s.six = 1; Form.keep(); if (location.hash === '#' + s.id) Store.on();
+      s.six = 1; if (T.size) Form.save(s); else Form.keep(); // 真的重算過才算改過，才會同步到別台
+      if (location.hash === '#' + s.id) Store.on();
     } finally { F?.close(); }
   }
 

@@ -188,9 +188,9 @@ const Form = (() => {
   // 數字存 localStorage；每一球的骨架和影片存 IndexedDB。骨架每球一行：n 是第幾行，x、y 是畫面高度的千分之幾
   const all = (() => { try { return JSON.parse(localStorage.getItem('hh:forms')) || {}; } catch { return {}; } })();
   const put = () => { try { localStorage.setItem('hh:forms', JSON.stringify(all)); return true; } catch { return false; } };
-  const save = s => { s.up = Date.now(); all[s.id] = s; if (!put()) toast(_('This browser is out of space.', '這個瀏覽器的空間不夠。')); };
+  const save = s => { s.up = Math.max(Date.now(), (s.up || 0) + 1); all[s.id] = s; Store.mark('form:' + s.id); if (!put()) toast(_('This browser is out of space.', '這個瀏覽器的空間不夠。')); };
   const list = () => Object.values(all).sort((a, b) => b.start - a.start);
-  const remove = id => { delete all[id]; put(); Clips.remove(id); Clips.remove(id + 'p'); };
+  const remove = id => { delete all[id]; put(); Store.mark('form:' + id, true); Clips.remove(id); Clips.remove(id + 'p'); };
   const pack = (n, tr, t0, H) => new Blob([JSON.stringify([n, ...tr.filter(f => f.t < t0 + 1.2).map(f => [Math.round((f.t - t0) * 1000), ...f.p.flatMap(q => [Math.round(q[0] / H * 1000), Math.round(q[1] / H * 1000), Math.round(q[2] * 9)])])]) + '\n']);
   const tracks = async id => { const b = await Clips.get(id + 'p'), m = new Map(); if (b) for (const l of (await b.text()).split('\n')) try { const [n, ...a] = JSON.parse(l); m.set(n, a.map(q => ({ t: q[0] / 1000, p: Array.from({ length: 17 }, (_, i) => [q[1 + i * 3], q[2 + i * 3], q[3 + i * 3] / 9]) }))); } catch {} return m; };
   // 匯入的備份不可信，逐欄檢查
@@ -200,7 +200,7 @@ const Form = (() => {
     return { id: s.id, start: s.start, up: num(s.up) ? s.up : s.start, secs: num(s.secs) ? s.secs : 0, right: s.right ? 1 : 0, name: typeof s.name === 'string' ? s.name.slice(0, 30) : '', asp: num(s.asp) && s.asp > .2 && s.asp < 5 ? s.asp : 16 / 9, src: s.src === 'file' ? 'file' : 'camera', ...(num(s.dt) ? { dt: s.dt } : {}), ...(s.duo ? { duo: 1 } : {}), ...(s.six ? { six: 1 } : {}),
       shots: s.shots.slice(0, 2000).filter(q => q && num(q.t)).map(q => { const o = {}; for (const k of NUM) if (num(q[k])) o[k] = q[k]; if (q.side) o.side = 1; if (q.face) o.face = 1; if (q.m === 0 || q.m === 1) o.m = q.m; return o; }) };
   };
-  const restore = a => { let n = 0; for (const s of (Array.isArray(a) ? a : []).map(clean)) if (s && (!all[s.id] || s.up > all[s.id].up)) { all[s.id] = s; n++; } if (n && !put()) throw new Error('full'); return n; };
+  const restore = a => { let n = 0; for (const s of (Array.isArray(a) ? a : []).map(clean)) if (s && (!all[s.id] || s.up > all[s.id].up)) { all[s.id] = s; Store.mark('form:' + s.id); n++; } if (n && !put()) throw new Error('full'); return n; };
 
   // 錄影：和一般練習同樣的格式和流量
   function record(ms, id) {
@@ -394,7 +394,7 @@ const Form = (() => {
       E('#fr').onclick = () => { const d = E('#dlg'); d.innerHTML = `<h2>${_('Whose form is this?', '這是誰的動作？')}</h2><form id="nf" style="margin-top:14px"><input id="ni" maxlength="30" aria-label="${_('Name', '名字')}" value="${h(s.name)}"><div class="acts"><button class="pri">${_('Save', '儲存')}</button><button type="button" id="nx">${_('Cancel', '取消')}</button></div></form>`; E('#nx').onclick = () => d.close(); E('#nf').onsubmit = e => { e.preventDefault(); s.name = E('#ni').value.trim(); d.close(); put2(); }; d.showModal(); };
       U.sure(E('#fd'), U.again(), () => { remove(s.id); location.hash = 'form'; }); if (E('.shots')) E('.shots').onclick = e => { const b = e.target.closest('[data-i]'); if (b) view(s, +b.dataset.i); };
       const box = E('#fOv'), T = await tracks(s.id), svg = overlay(s, T); if (box?.isConnected && svg) { box.hidden = false; box.children[1].innerHTML = svg; }
-      const b = await Clips.get(s.id); if (!b || !E('#fs')) return; const type = (b.type || 'video/mp4').split(';')[0], f = new File([b], `hothand-form-${new Date(s.start).toLocaleDateString('sv')}.${/webm/.test(type) ? 'webm' : /quicktime/.test(type) ? 'mov' : 'mp4'}`, { type });
+      const b = await Clips.get(s.id); if (!E('#fs')) return; if (!b) return Drive.offer(E('#fs').parentElement.parentElement, s); const type = (b.type || 'video/mp4').split(';')[0], f = new File([b], `hothand-form-${new Date(s.start).toLocaleDateString('sv')}.${/webm/.test(type) ? 'webm' : /quicktime/.test(type) ? 'mov' : 'mp4'}`, { type });
       E('#fs').hidden = E('#fa').hidden = false; E('#fs').onclick = () => U.sendFile(f); E('#fa').onclick = () => open('file', f, s); if (E('#fv0')) E('#fv0').src = URL.createObjectURL(b);
     },
   };
@@ -461,5 +461,5 @@ const Form = (() => {
     d.onclose = () => { d.onclose = null; live = false; cur?.forEach(p => p.off()); URL.revokeObjectURL(url); d.innerHTML = ''; route(); }; d.showModal(); d.scrollTop = 0; load(i, null);
   }
 
-  return { detect, analyse, steady, leave, tiny, mask, tracks, brief, keep: put, tracker, around, side, views, list, get: id => all[id], all, clean, restore, get on() { return !!A; } };
+  return { detect, analyse, steady, leave, tiny, mask, tracks, brief, keep: put, tracker, around, side, views, list, save, get: id => all[id], all, clean, restore, get on() { return !!A; } };
 })();

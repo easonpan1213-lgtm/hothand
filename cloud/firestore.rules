@@ -1,0 +1,13 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{uid}/d/{id} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create: if request.auth != null && request.auth.uid == uid && ok(request.resource.data);
+      allow update: if request.auth != null && request.auth.uid == uid && ok(request.resource.data) && request.resource.data.up >= resource.data.up;
+    }
+    function ok(d) {
+      return d.keys().hasOnly(['up', 'at', 'del', 'j', 'z']) && d.up is int && d.at == request.time;
+    }
+  }
+}
