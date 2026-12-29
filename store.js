@@ -29,13 +29,14 @@ const Store = (() => {
   S.remove = id => { delete S.all[id]; dirty.delete(id); dead.add(id); local(); later(id); Clips.remove(id); Drive.drop(id); };
   // ---- 給 cloud.js 用。代號：練習用自己的 id，動作檢查是 form:id，設定是 cfg ----
   Object.assign(S, { dirty, dead });
-  S.mark = (k, gone) => { if (gone) { dirty.delete(k); dead.add(k); Drive.drop(k.split(':').pop()); } else { dead.delete(k); dirty.add(k); } S.marks(); later(k); };
+  S.mark = (k, gone) => { if (gone) { dirty.delete(k); dead.add(k); if (!k.startsWith('pic:')) Drive.drop(k.split(':').pop()); } else { dead.delete(k); dirty.add(k); } S.marks(); later(k); };
   S.marks = () => { put('dirty', [...dirty]); put('dead', [...dead]); };
-  S.of = k => k === 'cfg' ? S.cfg : k.startsWith('form:') ? Form.all[k.slice(5)] : S.all[k];
+  S.of = k => k === 'cfg' ? S.cfg : k.startsWith('pic:') ? Poster.all[k.slice(4)] : k.startsWith('form:') ? Form.all[k.slice(5)] : S.all[k];
   S.upOf = k => S.of(k)?.up || 0;
   // 雲端那份比較新就換上；換內容不換物件，開著的畫面才不會拿著舊的那份
   const fill = (o, v) => { for (const q in o) delete o[q]; return Object.assign(o, v); };
   S.take = (k, up, v) => {
+    if (k.startsWith('pic:')) { const id = k.slice(4), o = Poster.all[id]; if (dead.has(k) || !/^[\w-]{1,40}$/.test(id) || id in {} || o && o.up >= up) return false; if (v && !(v = Poster.clean(id, { ...v, up }))) return false; dirty.delete(k); if (v) Poster.all[id] = v; else if (o) delete Poster.all[id]; else return false; Poster.keep(); return true; } // 首頁的照片
     const f = k.startsWith('form:'), box = f ? Form.all : S.all, id = f ? k.slice(5) : k, o = box[id]; if (dead.has(k) || !/^[\w-]{1,40}$/.test(id) || id in {} || o && o.up >= up) return false;
     if (!v) { dirty.delete(k); if (!o) return false; delete box[id]; Clips.remove(id); if (f) Clips.remove(id + 'p'); return true; }
     if (v.id !== id || !Array.isArray(v.shots)) return false; if (o) fill(o, v); else box[id] = v; if (!f) norm(box[id]); dirty.delete(k); return true;
@@ -48,8 +49,8 @@ const Store = (() => {
     c.custom = [...new Set([...(a.custom || []), ...(b.custom || [])])]; const plans = [...(a.plans || [])]; for (const p of b.plans || []) if (!plans.some(q => q.id === p.id)) plans.push(p); if (plans.length) c.plans = plans;
     c.up = Math.max(Date.now(), up + 1, (mine.up || 0) + 1); fill(mine, c); put('cfg', mine); dirty.add('cfg');
   };
-  S.adopt = () => { dead.clear(); for (const k in S.all) dirty.add(k); for (const k in Form.all) dirty.add('form:' + k); if (S.cfg.up) dirty.add('cfg'); local(); }; // 第一次登入：這台有的全部上傳，以前刪過什麼不算
-  S.wipe = () => { const { lang, guided } = S.cfg; for (const k in S.all) delete S.all[k]; for (const k in Form.all) delete Form.all[k]; dirty.clear(); dead.clear(); fill(S.cfg, { ...JSON.parse(JSON.stringify(cfg0)), lang, guided }); put('cfg', S.cfg); local(); Form.keep(); }; // 登出：清掉這台的數據，影片留著，重新登入就對得回來
+  S.adopt = () => { dead.clear(); for (const k in S.all) dirty.add(k); for (const k in Form.all) dirty.add('form:' + k); for (const k in Poster.all) dirty.add('pic:' + k); if (S.cfg.up) dirty.add('cfg'); local(); }; // 第一次登入：這台有的全部上傳，以前刪過什麼不算
+  S.wipe = () => { const { lang, guided } = S.cfg; for (const k in S.all) delete S.all[k]; for (const k in Form.all) delete Form.all[k]; for (const k in Poster.all) delete Poster.all[k]; Poster.keep(); dirty.clear(); dead.clear(); fill(S.cfg, { ...JSON.parse(JSON.stringify(cfg0)), lang, guided }); put('cfg', S.cfg); local(); Form.keep(); }; // 登出：清掉這台的數據，影片留著，重新登入就對得回來
   addEventListener('storage', e => { if (e.key !== 'hh:sessions' || !Cloud.on || !Cloud.user) return; const a = get('sessions', {}); for (const k in a) if (!S.all[k] || a[k].up > S.all[k].up) S.take(k, a[k].up, a[k]); }); // 同時開兩個分頁
   const kept = s => s.shots.length || s.b?.length > 4 || s.rec;
   S.list = () => Object.values(S.all).filter(kept).sort((a, b) => b.start - a.start);

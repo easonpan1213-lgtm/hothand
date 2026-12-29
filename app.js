@@ -89,13 +89,14 @@ const views = {
     const by = {}; for (const s of all) if (s.start > Date.now() - 30 * day) by[s.drill] = (by[s.drill] || 0) + s.secs;
     const D = {}; for (const s of today) D[s.drill] = (D[s.drill] || 0) + s.shots.length;
     const bars = Object.entries(by).sort((a, b) => b[1] - a[1]), mx = Math.max(...bars.map(b => b[1]), 1);
-    V.innerHTML = `<div class="hero">${heroSVG()}<span class="logo">hothand</span>${langSeg()}<div class="x"><div class="in"><h1>${today.length ? _(`${T.m} makes today`, `今天投進 ${T.m} 球`) : _('Set up your phone and shoot', '架好手機，開始投就好')}</h1><p>${today.length ? _(`${pct(T.m, T.n)} on ${T.n} shots in ${dur(T.t)}.`, `出手 ${T.n} 球，命中率 ${pct(T.m, T.n)}，練了 ${dur(T.t)}。`) : _('hothand finds the hoop, follows the ball and counts your makes.', 'hothand 會自己找到籃框、追蹤球，並記下每一球有沒有進。')}</p><div class="acts"><button class="pri big" id="go">${_('Start practice', '開始練習')}</button><button class="big sub" id="gf">${_('Check my form', '檢查動作')}</button></div></div></div></div>${Coach.home()}
-    ${U.n ? `<div class="band"><div class="in">${Card.link(Store.cfg.player)}<section><h2 style="margin-bottom:14px">${today.length ? _('Today', '今天') : _('Last 30 days', '最近 30 天')}</h2><div class="stats" style="margin-bottom:26px">${S3(U.m, U.n)}</div>${courts(use.flatMap(s => s.shots), use[0].court)}</section>
+    const label = today.length ? _('Today', '今天') : U.n ? _('Last 30 days', '最近 30 天') : _('Set up your phone and shoot', '架好手機，開始投就好');
+    V.innerHTML = `${Poster.hero({ m: U.m, n: U.n, title: label, lang: langSeg(), text: _('hothand finds the hoop, follows the ball and counts your makes.', 'hothand 會自己找到籃框、追蹤球，並記下每一球有沒有進。') })}
+    ${U.n ? `<div class="band"><div class="in">${courts(use.flatMap(s => s.shots), use[0].court)}</div></div>${Coach.home()}<div class="band"><div class="in">${Card.link(Store.cfg.player)}
     <div class="two"><section class="sec"><h2>${_('Recent practice', '最近練習')}</h2>${list.slice(0, 5).map(sessRow).join('')}<div class="acts"><button id="gl">${_('All workouts', '全部紀錄')}</button></div></section>
     <div><section class="sec"><h2>${_('Time per drill, last 30 days', '各項目練習時間（30 天）')}</h2>${bars.map(([d, v]) => `<div class="bar"><div><b>${h(dname(d))}</b><span>${dur(v)}</span></div><u><i style="width:${v / mx * 100}%;background:${dcol(d)}"></i></u></div>`).join('')}</section>
     ${Object.keys(D).length > 1 ? `<section class="sec"><h2>${_('Today’s attempts by drill', '今天的出手分配')}</h2><div class="hd card" style="gap:22px"><div style="flex:0 0 190px">${donutSVG(Object.entries(D).map(([d, v]) => ({ name: dname(d), v, c: dcol(d) })))}</div><div style="flex:1 1 150px">${Object.entries(D).map(([d, v]) => `<p><i style="display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:8px;background:${dcol(d)}"></i>${h(dname(d))} · ${v} (${pct(v, T.n)})</p>`).join('')}</div></div></section>` : ''}</div></div></div></div>`
-      : `<div class="band"><div class="in"><section class="card">${guideCard()}</section></div></div>`}`;
-    $('#go').onclick = start; $('#gf').onclick = () => location.hash = 'form'; onLang(); if ($('#gl')) $('#gl').onclick = () => location.hash = 'log';
+      : `${Coach.home()}<div class="band"><div class="in"><section class="card">${guideCard()}</section></div></div>`}`;
+    Poster.wire({ seg, onSeg }); $('#go').onclick = start; $('#gf').onclick = () => location.hash = 'form'; onLang(); if ($('#gl')) $('#gl').onclick = () => location.hash = 'log';
   },
 
   form() { Form.views.page(V, U); },
@@ -396,9 +397,10 @@ const I = { home: '<path d="M3 11l9-8 9 8v10H3z"/>', log: '<path d="M8 6h13M8 12
 let shown = '';
 self.route = function route() {
   if (location.hash.startsWith('#j=')) Duo.invite(location.hash.slice(3));
-  const out = Cloud.gate(); document.body.classList.toggle('out', out); if (out) { document.documentElement.lang = _('en', 'zh-Hant'); scrollTo(0, 0); shown = 'login'; return Cloud.page(V, langSeg(), onLang); }
+  const out = Cloud.gate(); document.body.classList.toggle('out', out); if (out) { document.body.classList.remove('hm'); document.documentElement.lang = _('en', 'zh-Hant'); scrollTo(0, 0); shown = 'login'; return Cloud.page(V, langSeg(), onLang); }
   const k = location.hash.slice(1) || 'home', y = scrollY, v = views[k] && k !== 'sess' ? k : null; document.documentElement.lang = _('en', 'zh-Hant');
   $('#nav').innerHTML = [['home', _('Home', '首頁')], ['log', _('Workouts', '紀錄')], 0, ['progress', _('Progress', '進步')], ['me', _('Me', '我的')]].map(q => q ? `<a href="#${q[0]}" ${(v || (Who.find(k) || Form.get(k) ? 'log' : '')) === q[0] ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24">${I[q[0]]}</svg><span>${q[1]}</span></a>` : `<button id="nb"><i></i><span>${_('Start', '開始')}</span></button>`).join(''); $('#nb').onclick = start;
+  document.body.classList.toggle('hm', !(k === 'demo' && Live.demoSession) && !Who.find(k) && !Form.get(k) && (v || 'home') === 'home');
   if (k === 'demo' && Live.demoSession) views.sess(Live.demoSession, true); else if (Who.find(k)) views.sess(Who.find(k)); else if (Form.get(k)) Form.views.one(V, U, Form.get(k)); else views[v || 'home']();
   scrollTo(0, shown === k ? y : 0); shown = k; Fill.kick();
 };

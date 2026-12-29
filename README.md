@@ -26,6 +26,8 @@ Basketball shot tracker that runs in the browser. Point your phone at the hoop a
 
 投籃紀錄網站：用手機對著籃框，自動判斷命中和沒進，產生軌跡、投籃點和熱區。登入後數據會跟著帳號同步到每台裝置，影片留在拍攝的裝置上。
 
+Home screen photo (`poster.js`, `cutout.js`): the background is removed on the device with the small U²-Net model (`cutout.bin`, converted from [U-2-Net](https://github.com/xuebinqin/U-2-Net), Apache License 2.0). Signed-in users get the cut-out on their other devices.
+
 Uses [TensorFlow.js](https://github.com/tensorflow/tfjs) and the MoveNet Lightning model, both by Google under the Apache License 2.0.
 
 `qr.js` bundles [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) (MIT) and [jsQR](https://github.com/cozmo/jsQR) (Apache License 2.0).
