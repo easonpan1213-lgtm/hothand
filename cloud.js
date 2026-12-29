@@ -2,7 +2,7 @@
 // 每筆紀錄一份文件：up 是最後修改時間（新的贏）、at 是雲端收到的時間、j 是內容、del 是已刪除的記號。刪除只留記號，別台裝置才分得出「被刪了」和「還沒下載」
 const Cloud = (() => {
   // 這兩個值本來就是公開的，擋人的是規則；key 空著就整個關掉，網站照舊只存在瀏覽器
-  const PROJECT = '', KEY = '', GOOGLE = ''; // 專案代號、網頁 API 金鑰、Google 登入的用戶端編號
+  const PROJECT = 'hothand-4482c', KEY = 'AIzaSyD9AwKIc64xiNyponfmi_70HP6OuReZFwg', GOOGLE = ''; // 專案代號、網頁 API 金鑰、Google 登入的用戶端編號
   const cfg = self.HOTHAND_CLOUD || { project: PROJECT, key: KEY, google: GOOGLE }, on = !!cfg.key && !self.claude && /^http/.test(location.protocol);
   const AUTH = 'https://identitytoolkit.googleapis.com/v1/accounts:', BASE = `projects/${cfg.project}/databases/(default)/documents`, API = 'https://firestore.googleapis.com/v1/' + BASE;
   const get = k => { try { return JSON.parse(localStorage.getItem('hh:' + k)); } catch { return null; } }, put = (k, v) => { try { v == null ? localStorage.removeItem('hh:' + k) : localStorage.setItem('hh:' + k, JSON.stringify(v)); return true; } catch { return false; } };
