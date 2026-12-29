@@ -77,7 +77,7 @@ const Cloud = (() => {
   const still = () => !Live.on && !Form.on && !document.querySelector('dialog[open]') && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
   const b64 = async (s, S) => { const u = new Uint8Array(await new Response(new Blob([s]).stream().pipeThrough(new S('gzip'))).arrayBuffer()); let o = ''; for (let i = 0; i < u.length; i += 32768) o += String.fromCharCode(...u.subarray(i, i + 32768)); return [btoa(o), u.length]; };
   const unz = s => new Response(new Blob([Uint8Array.from(atob(s), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
-  const enc = k => k === 'cfg' ? 'c-cfg' : k.startsWith('form:') ? 'f-' + k.slice(5) : 'w-' + k, dec = n => n === 'c-cfg' ? 'cfg' : n.startsWith('f-') ? 'form:' + n.slice(2) : n.startsWith('w-') ? n.slice(2) : null;
+  const enc = k => k === 'cfg' ? 'c-cfg' : k.startsWith('form:') ? 'f-' + k.slice(5) : k.startsWith('pic:') ? 'p-' + k.slice(4) : 'w-' + k, dec = n => n === 'c-cfg' ? 'cfg' : n.startsWith('f-') ? 'form:' + n.slice(2) : n.startsWith('p-') ? 'pic:' + n.slice(2) : n.startsWith('w-') ? n.slice(2) : null;
   const query = async (from, at) => call(`${API}/users/${user.id}:runQuery`, { structuredQuery: { from: [{ collectionId: 'd' }], ...(from ? { where: { fieldFilter: { field: { fieldPath: 'at' }, op: 'GREATER_THAN_OR_EQUAL', value: { timestampValue: from } } } } : {}), orderBy: [{ field: { fieldPath: 'at' } }, { field: { fieldPath: '__name__' } }], ...(at ? { startAt: { values: at, before: false } } : {}), limit: 50 } }, { authorization: 'Bearer ' + await token() });
   async function pull(me) {
     if (Date.now() - full > 864e5) cursor = null; // 一天整套對一次，漏掉的會補回來
