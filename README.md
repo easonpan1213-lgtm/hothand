@@ -3,7 +3,7 @@
 Basketball shot tracker that runs in the browser. Point your phone at the hoop and it counts makes and misses, draws the ball path, and builds a shot map and heat zones. It also counts the dribbles in each move, from the moment you start it until you shoot, and labels each shot: spot-up, on the move, pull-up, layup or floater.
 
 - For shots that miss, it works out whether the ball was short, long, left or right (`miss.js`), and shows the habit across a workout. When the video doesn't settle it, the shot is marked not sure.
-- No account. Stats and videos stay in your browser. Use **Me > Export backup** to move stats to another device.
+- **Accounts** (`cloud.js`). Sign in with Google or an email and password, and workouts, form checks, players, plans and settings follow the account to every device. Records are kept on the device first, so filming works offline and uploads later; the newest edit of a workout wins, and records made before signing in are added to the account. Videos and card photos stay on the device that made them. It uses Firebase Authentication and Firestore over plain REST; the access rules are in `cloud/firestore.rules`, and every account can only reach its own records. With no key set in `cloud.js`, sign-in is hidden and everything stays in the browser. You can also skip signing in and move stats with **Me > Export backup**.
 - Live camera needs HTTPS and works best in Safari or Chrome on a phone. You can also import a video.
 - **Two phones (optional).** After the first phone finds the hoop, tap *Add a second phone*, scan its code with the second phone, then show the second phone's code to the first. They connect directly over the same Wi-Fi or hotspot. Only numbers are sent, never video, and no server is involved. The second phone double-checks makes and measures form from the side.
 - Frames are analysed in background workers (`engine.js`), so the picture plays like a normal recording. Browsers without worker canvas support run the same code in the page.
@@ -24,7 +24,7 @@ Basketball shot tracker that runs in the browser. Point your phone at the hoop a
 - **Player card** (`card.js`) turns your workouts into six ratings and an overall: three, mid-range, paint, consistency, stamina and volume. It is recalculated after every workout, so it goes up and down, and it can be sent as a picture. Overall sets the level: bronze, silver from 70, gold from 80, diamond from 88. Each level has its own card finish, and the page says how far the next one is. A rating stays locked until there is enough data for it. The photo on the card is optional and stays on the device.
 - Plain static files, no build step. Serve this folder from any HTTPS host.
 
-投籃紀錄網站：用手機對著籃框，自動判斷命中和沒進，產生軌跡、投籃點和熱區。不用帳號，數據和影片只存在你的瀏覽器裡。
+投籃紀錄網站：用手機對著籃框，自動判斷命中和沒進，產生軌跡、投籃點和熱區。登入後數據會跟著帳號同步到每台裝置，影片留在拍攝的裝置上。
 
 Uses [TensorFlow.js](https://github.com/tensorflow/tfjs) and the MoveNet Lightning model, both by Google under the Apache License 2.0.
 

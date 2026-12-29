@@ -1,4 +1,4 @@
-// 資料：先存這台裝置 (localStorage)，登入時同步到帳號的私人區；影片只留在這台裝置 (IndexedDB)
+// 資料：先存這台裝置 (localStorage)，登入後由 cloud.js 同步到帳號；影片只留在這台裝置 (IndexedDB)
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const Store = (() => {
   const get = (k, d) => { try { return JSON.parse(localStorage.getItem('hh:' + k)) ?? d; } catch { return d; } };
@@ -10,7 +10,8 @@ const Store = (() => {
   Object.values(S.all).forEach(norm);
   let col = null, timers = {}, busy = {};
   const dirty = new Set(get('dirty', [])), dead = new Set(get('dead', []));
-  const local = () => { put('sessions', S.all); put('dirty', [...dirty]); put('dead', [...dead]); };
+  const local = () => { const ok = put('sessions', S.all); put('dirty', [...dirty]); put('dead', [...dead]); return ok; };
+  const next = v => Math.max(Date.now(), (v?.up || 0) + 1); // 就算這台的時鐘比較慢，改過的也要比舊的新
   async function push(id) {
     if (!col) return; if (busy[id]) { clearTimeout(timers[id]); timers[id] = setTimeout(push, 800, id); return; }
     busy[id] = 1;
@@ -21,11 +22,35 @@ const Store = (() => {
     } catch (e) { console.warn('sync', e?.code || e); }
     busy[id] = 0;
   }
-  const later = id => { clearTimeout(timers[id]); timers[id] = setTimeout(push, 1200, id); };
-  S.save = s => { if (s.base) s = s.base; s.up = Date.now(); S.all[s.id] = s; dirty.add(s.id); local(); later(s.id); };
+  const later = id => { if (Cloud.on) return Cloud.kick(); clearTimeout(timers[id]); timers[id] = setTimeout(push, 1200, id); };
+  S.save = s => { if (s.base) s = s.base; s.up = next(s); S.all[s.id] = s; dirty.add(s.id); dead.delete(s.id); local(); later(s.id); };
   S.keep = local; // 只存在這台裝置，不算改過紀錄
-  S.saveCfg = () => { S.cfg.up = Date.now(); put('cfg', S.cfg); dirty.add('cfg'); put('dirty', [...dirty]); later('cfg'); };
+  S.saveCfg = () => { S.cfg.up = next(S.cfg); put('cfg', S.cfg); dirty.add('cfg'); put('dirty', [...dirty]); later('cfg'); };
   S.remove = id => { delete S.all[id]; dirty.delete(id); dead.add(id); local(); later(id); Clips.remove(id); };
+  // ---- 給 cloud.js 用。代號：練習用自己的 id，動作檢查是 form:id，設定是 cfg ----
+  Object.assign(S, { dirty, dead });
+  S.mark = (k, gone) => { if (gone) { dirty.delete(k); dead.add(k); } else { dead.delete(k); dirty.add(k); } S.marks(); later(k); };
+  S.marks = () => { put('dirty', [...dirty]); put('dead', [...dead]); };
+  S.of = k => k === 'cfg' ? S.cfg : k.startsWith('form:') ? Form.all[k.slice(5)] : S.all[k];
+  S.upOf = k => S.of(k)?.up || 0;
+  // 雲端那份比較新就換上；換內容不換物件，開著的畫面才不會拿著舊的那份
+  const fill = (o, v) => { for (const q in o) delete o[q]; return Object.assign(o, v); };
+  S.take = (k, up, v) => {
+    const f = k.startsWith('form:'), box = f ? Form.all : S.all, id = f ? k.slice(5) : k, o = box[id]; if (dead.has(k) || !/^[\w-]{1,40}$/.test(id) || id in {} || o && o.up >= up) return false;
+    if (!v) { dirty.delete(k); if (!o) return false; delete box[id]; Clips.remove(id); if (f) Clips.remove(id + 'p'); return true; }
+    if (v.id !== id || !Array.isArray(v.shots)) return false; if (o) fill(o, v); else box[id] = v; if (!f) norm(box[id]); dirty.delete(k); return true;
+  };
+  // 設定：只有一邊改過就用新的；兩邊都改過就合起來，球員、項目、課表都留著
+  S.mergeCfg = (v, up) => {
+    const mine = S.cfg, both = dirty.has('cfg'); if (!both) { if (up > (mine.up || 0)) { fill(mine, { ...cfg0, ...v }); put('cfg', mine); } return; }
+    const [a, b] = up >= (mine.up || 0) ? [v, { ...mine }] : [{ ...mine }, v], c = { ...cfg0, ...a }, plain = p => p.name === '我' || p.name === 'Me';
+    c.players = [...(a.players || [])].map(p => { const q = b.players?.find(z => z.id === p.id); return q && plain(p) && !plain(q) ? q : p; }); for (const p of b.players || []) if (!c.players.some(q => q.id === p.id)) c.players.push(p); if (!c.players.length) c.players = cfg0.players;
+    c.custom = [...new Set([...(a.custom || []), ...(b.custom || [])])]; const plans = [...(a.plans || [])]; for (const p of b.plans || []) if (!plans.some(q => q.id === p.id)) plans.push(p); if (plans.length) c.plans = plans;
+    c.up = Math.max(Date.now(), up + 1, (mine.up || 0) + 1); fill(mine, c); put('cfg', mine); dirty.add('cfg');
+  };
+  S.adopt = () => { dead.clear(); for (const k in S.all) dirty.add(k); for (const k in Form.all) dirty.add('form:' + k); if (S.cfg.up) dirty.add('cfg'); local(); }; // 第一次登入：這台有的全部上傳，以前刪過什麼不算
+  S.wipe = () => { const { lang, guided } = S.cfg; for (const k in S.all) delete S.all[k]; for (const k in Form.all) delete Form.all[k]; dirty.clear(); dead.clear(); fill(S.cfg, { ...JSON.parse(JSON.stringify(cfg0)), lang, guided }); put('cfg', S.cfg); local(); Form.keep(); }; // 登出：清掉這台的數據，影片留著，重新登入就對得回來
+  addEventListener('storage', e => { if (e.key !== 'hh:sessions' || !Cloud.on || !Cloud.user) return; const a = get('sessions', {}); for (const k in a) if (!S.all[k] || a[k].up > S.all[k].up) S.take(k, a[k].up, a[k]); }); // 同時開兩個分頁
   const kept = s => s.shots.length || s.b?.length > 4 || s.rec;
   S.list = () => Object.values(S.all).filter(kept).sort((a, b) => b.start - a.start);
   // 備份：匯出成一個檔案，在另一台裝置或新網站匯入。匯入的檔案不可信，逐欄檢查後才收
