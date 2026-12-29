@@ -65,7 +65,7 @@ const Drive = (() => {
       if (!token()) return ask('get:' + id); b.disabled = true; p.textContent = _('Looking for it…', '正在找影片…');
       try {
         list = null; const ok = await fetchTo(id, q => p.textContent = _(`Downloading, ${Math.round(q * 100)}%`, `下載中，${Math.round(q * 100)}%`)); if (Form.all[id]) await fetchTo(id + 'p').catch(() => {});
-        if (ok) { if (own(location.hash.slice(1)) === id) route(); return; } p.textContent = _('It isn’t in your Google Drive yet. On the device that filmed it, open Me and tap Back up.', '雲端硬碟裡還沒有這支影片。請在拍攝的那台裝置打開「我的」，按「備份影片」。');
+        if (ok) { if (own(location.hash.slice(1)) === id) route(); return; } p.textContent = _('It isn’t in your Google Drive yet. On the device that filmed it, open Me > Settings and tap Back up videos.', '雲端硬碟裡還沒有這支影片。請在拍攝的那台裝置打開「我的 > 設定」，按「備份影片」。');
       } catch (e) { console.warn('drive', e.code || e); p.textContent = e.name === 'QuotaExceededError' ? _('This device doesn’t have enough space.', '這台裝置的空間不夠。') : e.status === 401 ? _('Tap again to reconnect Google.', '再按一次，重新連接 Google。') : _('The download didn’t finish. Try again.', '下載沒有完成，請再試一次。'); }
       b.disabled = false;
     };
@@ -81,7 +81,7 @@ const Drive = (() => {
   Clips.add = (id, ...a) => { touch(id); return raw.add(id, ...a); }; Clips.swap = (id, ...a) => { touch(id); return raw.swap(id, ...a); };
   const drop = id => { if (!can()) return; touch(id); touch(id + 'p'); const d = new Set(get('vdel', [])); d.add(id); if (Form.all[id] || /^f/.test(id)) d.add(id + 'p'); put('vdel', [...d]); if (token() && !job) { list = null; clean().catch(e => console.warn('drive', e.code || e)); } };
   // 從 Google 拿到通行證回來，接著做剛才要做的事
-  function granted(t, secs, then) { put('gdrive', { t, end: Date.now() + secs * 1000 }); list = null; if (then === 'backup') { location.hash = 'me'; route(); backup(); E('#gvS')?.scrollIntoView({ block: 'center' }); } else if (then?.startsWith('get:')) { location.hash = then.slice(4); route(); let n = 0; const go = () => { const b = E('#gd'); if (b) b.click(); else if (n++ < 30) setTimeout(go, 100); }; go(); } }
+  function granted(t, secs, then) { put('gdrive', { t, end: Date.now() + secs * 1000 }); list = null; if (then === 'backup') { location.hash = 'settings'; route(); backup(); E('#gvS')?.scrollIntoView({ block: 'center' }); } else if (then?.startsWith('get:')) { location.hash = then.slice(4); route(); let n = 0; const go = () => { const b = E('#gd'); if (b) b.click(); else if (n++ < 30) setTimeout(go, 100); }; go(); } }
   const forget = () => { stop = true; list = null; msg = ''; for (const k of ['gdrive', 'vdone', 'vdel', 'vup']) put(k, null); };
   return { SCOPE, box, wire, offer, drop, granted, forget, backup, get busy() { return !!job; } };
 })();
