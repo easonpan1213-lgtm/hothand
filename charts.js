@@ -110,22 +110,6 @@ function donutSVG(parts) {
 }
 
 // 首頁主圖：從中線看出去的夜間球場，線條用真的鏡頭投影算
-function heroSVG() {
-  const W = 1400, H = 800, cam = [0, 11.6, 1.75, .115, 0, 0, .74], P = (x, y, z) => Vision.view(cam, W, H, x, y, z), c = COURTS.fiba;
-  const path = (a, close) => a.map((p, i) => { const v = P(...p); return (i ? 'L' : 'M') + v[0].toFixed(1) + ' ' + v[1].toFixed(1); }).join('') + (close ? 'Z' : ''), sh = f => Array.from({ length: 41 }, (_, i) => f(i / 40));
-  const am = Math.asin(c.side / c.r), three = [[-c.side, -c.base, 0], ...sh(t => { const a = am * (2 * t - 1); return [c.r * Math.sin(a), c.r * Math.cos(a), 0]; }), [c.side, -c.base, 0]];
-  const arc = ([x, y], pk) => sh(t => [x * (1 - t), y * (1 - t), 2.2 + .85 * t + 4 * pk * t * (1 - t)]);
-  const hz = P(0, -c.base - 2.4, 0)[1].toFixed(1), rim = s => sh(t => [.225 * Math.cos(Math.PI * t), s * .225 * Math.sin(Math.PI * t), 3.05]), [bx, by] = P(0, 0, 3.05);
-  let net = ''; for (let i = -3; i <= 3; i++) for (const d of [-1, 1]) net += path([[i * .07, .1, 3.05], [(i + d) * .045, .1, 2.62]]);
-  const spots = [[[-5.6, 4.6], 2.6], [[-3.4, 3.2], 1.9], [[2.2, 4], 2], [[5.9, 3.6], 2.7], [[3.9, .9], 1.7]];
-  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="hf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a2114"/><stop offset="1" stop-color="#150e0a"/></linearGradient><radialGradient id="hl" gradientUnits="userSpaceOnUse" cx="${bx}" cy="${by}" r="620"><stop offset="0" stop-color="#39424f"/><stop offset=".45" stop-color="#1a1f26"/><stop offset="1" stop-color="#0b0c0e"/></radialGradient></defs>
-  <rect width="${W}" height="${H}" fill="url(#hl)"/><rect y="${hz}" width="${W}" height="${H}" fill="url(#hf)"/><path d="${path([[-c.lane, -c.base, 0], [c.lane, -c.base, 0], [c.lane, c.ft, 0], [-c.lane, c.ft, 0]], 1)}" fill="#7a2c10" stroke="#ffd9c4" stroke-width="2.5"/>
-  <path d="${path([[-c.half, 9, 0], [-c.half, -c.base, 0], [c.half, -c.base, 0], [c.half, 9, 0]])}${path(three)}" fill="none" stroke="#ffd9c4" stroke-width="2.5" opacity=".8"/>
-  <path d="${path([[-.09, -1.9, 0], [.09, -1.9, 0], [.09, -1.9, 3.3], [-.09, -1.9, 3.3]], 1)}" fill="#0b0c0e"/><path d="${path([[-.9, -.38, 2.9], [.9, -.38, 2.9], [.9, -.38, 3.95], [-.9, -.38, 3.95]], 1)}" fill="#dfe6ee" fill-opacity=".9" stroke="#fff" stroke-width="3"/><path d="${path([[-.3, -.38, 3.08], [.3, -.38, 3.08], [.3, -.38, 3.53], [-.3, -.38, 3.53]], 1)}" fill="none" stroke="#0b0c0e" stroke-width="3"/>
-  <path d="${path(rim(-1))}" fill="none" stroke="#c23c0c" stroke-width="4"/>${spots.map(([p, k], i) => `<path d="${path(arc(p, k))}" fill="none" stroke="${i === 2 ? '#aeb8c6' : '#ff6b30'}" stroke-width="${i === 2 ? 2.5 : 4}" stroke-linecap="round" ${i === 2 ? 'stroke-dasharray="3 9"' : ''} opacity="${i === 2 ? .7 : .92}"/>`).join('')}
-  <path d="${net}" stroke="#fff" stroke-width="1.6" opacity=".85" fill="none"/><path d="${path(rim(1))}" fill="none" stroke="#ff6b30" stroke-width="5"/></svg>`;
-}
-
 // 鏡頭位置對照：依模擬測試結果
 const CAN = { make: ['Makes and misses', '命中和沒進'], path: ['Ball path and replay', '軌跡和回放'], spots: ['Shot map and heat zones', '投籃點和熱區'], arc: ['Arc angle and peak height', '入射角和最高點'], why: ['Why shots miss: short, long, left, right', '沒進的原因：短、長、左、右'], dribble: ['Dribble count', '運球次數'], moves: ['Shot type, layup hand', '動作種類、上籃左右手'], form: ['Release, jump, knee, elbow', '出手時間、起跳、屈膝、手肘'] };
 const TIER = { full: 'make path spots arc why dribble moves form', wing: 'make path spots arc why dribble moves', spots: 'make path spots why dribble moves', est: 'make path spots dribble', basic: 'make path dribble' };
