@@ -402,15 +402,14 @@ const Live = (() => {
   // ---- 記一球 ----
   function auto(e, t) {
     if (L.side) { L.trail = e.path; L.trailM = e.made ? 1 : 0; L.trailT = performance.now(); return Duo.sideShot(L, e); }
-    const R = L.det.R, cx = L.det.cx, cy = L.det.cy, st = Math.max(1, Math.ceil(e.path.length / 45)), l = [];
-    e.path.forEach((p, i) => { if (i % st === 0 || i === e.path.length - 1) l.push(Math.round((p.t - e.t0) * 100), Math.round((p.x - cx) / R * 100), Math.round((p.y - cy) / R * 100)); });
+    const cx = L.det.cx, cy = L.det.cy, l = Aim.track(e, L.det);
     const mv = e.mv || {};
     const s = { t: at(e.t0), m: e.made ? 1 : 0, c: +e.conf.toFixed(2), l };
     const v = L.s.view, o = L.det.lock || { dx: 0, dy: 0 }, d = [(cx + o.dx) / L.det.w - v.cx, (cy + o.dy) / L.det.h - v.cy]; if (Math.hypot(...d) > .002) s.o = d.map(n => +n.toFixed(4));
     if (e.pos) { s.x = +e.pos[0].toFixed(2); s.y = +e.pos[1].toFixed(2); if (e.guess) s.g = 1; }
     if (e.arc && /full|wing/.test(L.tier)) { s.a = Math.round(e.arc); s.p = +e.peak.toFixed(2); } if (e.jump != null) s.j = Math.round(e.jump * 100); if (e.drift != null) s.d = Math.round(e.drift * 100); if (mv.w) s.w = mv.w; else if (e.move != null) s.v = e.move ? 1 : 0; if (mv.n != null) s.n = mv.n;
     L.trail = e.path; L.trailB = e.base; L.trailM = s.m; L.trailT = performance.now(); add(s); who(e, s); pose(e, s); Duo.shot(L, e, s);
-    if (L.det.cam && e.pos && SPOT.test(L.tier)) { L.s.hp = 1; try { Aim.put(s, L.det.cam); } catch (x) { console.warn('aim', x); } }
+    if (L.det.cam && e.pos && SPOT.test(L.tier)) { L.s.hp = 2; try { Aim.put(s, L.det.cam); } catch (x) { console.warn('aim', x); } }
     if (!s.m) (L.misses ||= new Map()).set(e.t0, s);
     if (L.tier === 'est' && !L.cam) { (L.spots ||= new Map()).set(e.t0, s); }
   }

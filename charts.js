@@ -62,25 +62,27 @@ function drawTrail(c, p, wide = 4) {
   c.strokeStyle = '#0007'; c.lineWidth = wide + 3; c.stroke(); c.strokeStyle = TRAIL; c.lineWidth = wide; c.stroke();
 }
 
-// 沒進的球偏到哪裡：從籃框正上方看，投籃的人在下方。顏色越亮表示越多球
-function missSVG(c) {
-  const X = 210, Y = 176, r0 = 46, r1 = 122, top = Math.max(1, ...Object.values(c.n)), P = (r, a) => `${(X + r * Math.sin(a)).toFixed(1)} ${(Y - r * Math.cos(a)).toFixed(1)}`;
-  const part = (k, a, tx, ty, ax) => { const n = c.n[k], g = .72, m = (r0 + r1) / 2; return `<path style="fill:${n ? 'var(--c1)' : 'var(--none)'};fill-opacity:${n ? (.3 + .7 * n / top).toFixed(2) : 1}" d="M${P(r0, a - g)}A${r0} ${r0} 0 0 1 ${P(r0, a + g)}L${P(r1, a + g)}A${r1} ${r1} 0 0 0 ${P(r1, a - g)}Z"/><text class="n" x="${X + m * Math.sin(a)}" y="${Y - m * Math.cos(a) + 11}">${n}</text><text x="${tx}" y="${ty}" text-anchor="${ax}">${_(...Miss.DIR[k])}</text>`; }, q = Math.PI / 2;
-  return `<svg class="why" viewBox="0 0 420 350" role="img" aria-label="${_('Where misses went', '沒進的球偏到哪裡')}: ${[2, 1, 3, 4].map(k => _(...Miss.DIR[k]) + ' ' + c.n[k]).join(', ')}"><path class="bk" d="M${X - 74} 18H${X + 74}"/><circle class="hp" cx="${X}" cy="${Y}" r="34"/>${part(2, 0, X, 44, 'middle')}${part(4, q, X + r1 + 12, Y + 6, 'start')}${part(1, 2 * q, X, Y + r1 + 24, 'middle')}${part(3, -q, X - r1 - 12, Y + 6, 'end')}<text x="${X}" y="346" class="u">${_('You shoot from here', '你從這邊投')}</text></svg>`;
+// 沒進的球輸在哪：每一球只算一次，算在偏最多的方向
+const CAUSE = { 1: ['Short', '太短'], 2: ['Long', '太長'], 3: ['Left', '偏左'], 4: ['Right', '偏右'], 5: ['Just off', '只差一點'], 0: ['Can’t tell', '看不出來'] };
+const causes = shots => { const n = [0, 0, 0, 0, 0, 0]; for (const q of shots) if (!q.m && (q.i != null || q.lr != null)) n[Aim.cause(q)]++; return n; };
+function missSVG(shots) {
+  const n = causes(shots), rows = [1, 2, 3, 4, 5].sort((a, b) => n[b] - n[a]).filter(k => k < 5 || n[k]).concat(n[0] ? [0] : []), top = Math.max(1, ...n), W = 480, L = 104, H = 46;
+  return `<svg class="why" viewBox="0 0 ${W} ${rows.length * H + 6}" role="img" aria-label="${_('Why shots missed', '沒進的原因')}: ${rows.map(k => _(...CAUSE[k]) + ' ' + n[k]).join(', ')}">` + rows.map((k, i) => { const y = i * H + 6, w = n[k] ? Math.max(4, (W - L - 60) * n[k] / top) : 2; return `<text x="0" y="${y + 24}" class="${k ? '' : 'u'}">${_(...CAUSE[k])}</text><rect class="${!k ? 'q' : i || !n[k] ? 'br' : 'lo'}" x="${L}" y="${y + 4}" width="${w}" height="28" rx="3"/><text class="n" x="${L + w + 10}" y="${y + 27}">${n[k]}</text>`; }).join('') + '</svg>';
 }
 
-// 球落在框的哪裡：從正上方看，投籃的人在下方。左右是量到的；前後只有一部分沒進的球推得出來，其他的不假裝知道
+// 球落在框的哪裡：從正上方看，投籃的人在下方。量得到公分的畫在量到的位置；只知道方向的排在那個方向的框邊；看不出來的不畫
 function aimSVG(shots) {
-  const a = Aim.seen(shots), K = 4.6, X = 240, Y = 214, W = 480, r = a.length > 160 ? 4 : a.length > 80 ? 5 : 6.5, px = v => X + Math.max(-47, Math.min(47, v)) * K, T = 466, H0 = 640, bw = W / 6;
-  // 同一個左右位置有好幾球就上下排開，不要疊在一起
-  const swarm = (list, y0, lim) => { const put = []; return list.sort((p, q) => Math.abs(p.lr) - Math.abs(q.lr)).map(q => { const x = px(q.lr); let y = y0; for (let i = 0; i < 80; i++) { const d = Math.ceil(i / 2) * r * .55 * (i % 2 ? -1 : 1); if (Math.abs(d) > lim) break; y = y0 + d; if (!put.some(o => Math.hypot(o[0] - x, o[1] - y) < 2 * r + .8)) break; } put.push([x, y]); return [x, y, q]; }); };
-  const dot = ([x, y, q]) => `<circle class="${q.m ? 'in' : 'out'}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${q.m ? r : r - .8}"/>`, side = v => Math.abs(v) < 1 ? _('centre', '正中間') : v < 0 ? _(`${-v} cm left`, `偏左 ${-v} 公分`) : _(`${v} cm right`, `偏右 ${v} 公分`);
-  const mk = swarm(a.filter(q => q.m), Y, 100), fb = a.filter(q => !q.m && q.fb != null).map(q => [px(q.lr), Y - Math.max(-38, Math.min(36, q.fb)) * K, q]), un = swarm(a.filter(q => !q.m && q.fb == null), 428, 26);
-  const b = Aim.bins(shots), low = Aim.weak(b), names = [_('Left 12+', '左 12+'), '12–6', '6–0', '0–6', '6–12', _('Right 12+', '右 12+')], P = 78;
-  let o = `<svg class="aim" viewBox="0 0 ${W} ${H0}" role="img" aria-label="${_('Where the ball reached the rim', '球落在框的哪裡')}"><rect class="b" x="${X - 6 * K}" y="30" width="${12 * K}" height="428"/><path class="bk" d="M${X - 90} 34H${X + 90}"/><circle class="hp" cx="${X}" cy="${Y}" r="${22.9 * K}"/><text x="${W - 4}" y="40" text-anchor="end">${_('Long', '太長')}</text><text x="${W - 4}" y="382" text-anchor="end">${_('Short', '太短')}</text><text x="4" y="${Y + 6}">${_('Left', '偏左')}</text><text x="${W - 4}" y="${Y + 6}" text-anchor="end">${_('Right', '偏右')}</text>`;
-  o += [...fb, ...mk].map(dot).join('');
-  if (un.length) o += `<path class="cut" d="M0 394H${W}"/><text x="4" y="458">${_('Depth unknown', '前後不明')}</text>` + un.map(dot).join(''); o += `<path class="ax" d="M0 ${T + 130}H${W}"/>`;
-  b.forEach((q, i) => { const p = q.n ? q.m / q.n : 0, h1 = Math.max(q.n ? 3 : 0, p * P), x = i * bw; o += `${q.n ? `<rect class="${i === low ? 'lo' : 'br'}" x="${x + 3}" y="${T + 130 - h1}" width="${bw - 6}" height="${h1}"/><text class="n" x="${x + bw / 2}" y="${T + 122 - h1}" text-anchor="middle">${pct(q.m, q.n)}</text>` : ''}<text x="${x + bw / 2}" y="${T + 151}" text-anchor="middle">${names[i]}</text><text x="${x + bw / 2}" y="${T + 171}" text-anchor="middle">${q.n ? q.m + '/' + q.n : '–'}</text><rect class="hit" x="${x}" y="${T + 24}" width="${bw}" height="150" data-tip="${q.m}/${q.n}"/>`; });
+  const a = Aim.shown(shots), K = 4.6, X = 240, Y = 214, W = 480, r = a.length > 160 ? 4 : a.length > 80 ? 5 : 6.5, put = [], cl = (v, m) => Math.max(-m, Math.min(m, v)), P = 92, fair = Aim.fair(shots), B = 420;
+  // 沒進的先放量得準的，再放只知道一個方向的；疊在一起就往量不到的那個方向挪開
+  const place = q => {
+    const d = Miss.depth(q.i || 0), s = Math.floor((q.i || 0) / 3), n = q.lr != null, f = q.fb != null, x0 = X + K * cl(n ? q.lr : q.m ? 0 : [0, -27, 27][s], 48), y0 = Y - K * cl(f ? q.fb : q.m ? 0 : [0, -27, 27][d], 37); let x = x0, y = y0;
+    for (let i = 0; i < 90; i++) { const g = Math.ceil(i / 2) * r * .6 * (i % 2 ? -1 : 1); if (f && n) { if (i) break; } else if (f || !n && d && !s) x = x0 + g; else y = y0 + g; if (Math.abs(g) > 150) break; if (!put.some(o => Math.hypot(o[0] - x, o[1] - y) < 2 * r + .8)) break; }
+    put.push([x, y]); return `<circle class="${q.m ? 'in' : 'out'}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${q.m ? r : r - .8}"/>`;
+  };
+  const rank = q => q.m ? 0 : q.lr != null && q.fb != null ? 1 : q.lr != null || q.fb != null ? 2 : 3, dots = [...a].sort((p, q) => rank(p) - rank(q) || Math.abs(p.lr ?? 0) - Math.abs(q.lr ?? 0)).map(place).join('');
+  const b = Aim.bins(shots), low = Aim.weak(b), bw = W / 6, names = [_('Left 12+', '左 12+'), '12–6', '6–0', '0–6', '6–12', _('Right 12+', '右 12+')], bars = fair && b.some(q => q.n);
+  let o = `<svg class="aim" viewBox="0 0 ${W} ${bars ? B + 176 : B}" role="img" aria-label="${_('Where the ball reached the rim', '球落在框的哪裡')}"><rect class="b" x="${X - 6 * K}" y="30" width="${12 * K}" height="368"/><path class="bk" d="M${X - 90} 34H${X + 90}"/><circle class="hp" cx="${X}" cy="${Y}" r="${22.9 * K}"/><text x="${W - 4}" y="40" text-anchor="end">${_('Long', '太長')}</text><text x="${W - 4}" y="402" text-anchor="end">${_('Short', '太短')}</text><text x="0" y="${Y + 6}">${_('Left', '偏左')}</text><text x="${W}" y="${Y + 6}" text-anchor="end">${_('Right', '偏右')}</text>` + dots;
+  if (bars) { o += `<path class="ax" d="M0 ${B + 130}H${W}"/>`; b.forEach((q, i) => { const p = q.n ? q.m / q.n : 0, h1 = Math.max(q.n ? 3 : 0, p * P), x = i * bw; o += `${q.n ? `<rect class="${i === low ? 'lo' : 'br'}" x="${x + 3}" y="${B + 130 - h1}" width="${bw - 6}" height="${h1}"/><text class="n" x="${x + bw / 2}" y="${B + 122 - h1}" text-anchor="middle">${pct(q.m, q.n)}</text>` : ''}<text x="${x + bw / 2}" y="${B + 151}" text-anchor="middle">${names[i]}</text><text x="${x + bw / 2}" y="${B + 171}" text-anchor="middle">${q.n ? q.m + '/' + q.n : '–'}</text>`; }); }
   return o + '</svg>';
 }
 // 命中率走勢：每一點是最近 k 球
