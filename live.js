@@ -12,7 +12,6 @@ const mm = m => m ? _('Make', '命中') : _('Miss', '沒進');
 const Live = (() => {
   const LANE = () => _('Baseline left|Baseline right|Free throw right|Free throw left', '底線左|底線右|罰球線右|罰球線左').split('|');
   let L = null; const CANVOICE = !!(self.SpeechRecognition || self.webkitSpeechRecognition);
-  const snd = () => Store.cfg.sound ? _('Sound on', '音效開') : _('Sound off', '音效關');
   const say = t => { const m = $('#msg'); if (m) { m.hidden = !t; m.textContent = t || ''; } };
 
   function beep(ok) {
@@ -22,11 +21,10 @@ const Live = (() => {
 
   const blank = src => ({ id: uid('s'), start: Date.now(), secs: 0, drill: 'mix', auto: 1, player: Store.cfg.player, place: '', tags: [], note: '', src, court: Store.cfg.court, shots: [] });
   function open(src, extra = {}) {
-    const c = Store.cfg;
     L = { src, step: 'run', secs: 0, run: false, spot: null, undo: [], trail: [], ring: [], side: src === 'camera' && Duo.joining(), s: blank(src), ...extra };
     try { L.audio = new (self.AudioContext || self.webkitAudioContext)(); L.audio.resume(); } catch {}
     const el = $('#live'); el.hidden = false; el.className = src === 'manual' ? 'manual' : L.side ? 'side' : ''; L.tries = 0; document.body.style.overflow = 'hidden';
-    el.innerHTML = `<div class="bar1"><span id="clock" class="num">0:00</span><select id="camSel" aria-label="${_('Choose camera', '選擇鏡頭')}" hidden></select><button id="bVoice" aria-pressed="false" hidden>${_('Voice', '語音')}</button><button id="bDuo" hidden></button><button id="bCal" hidden>${_('Re-align', '重新對準')}</button><button id="bSnd">${snd()}</button><button id="bPick" ${src === 'file' ? '' : 'hidden'}>${_('Change video', '換影片')}</button><button id="bX" ${src === 'manual' ? 'hidden' : ''} aria-label="${_('Close', '關閉')}">✕</button></div>
+    el.innerHTML = `<div class="bar1"><span id="clock" class="num">0:00</span><select id="camSel" aria-label="${_('Choose camera', '選擇鏡頭')}" hidden></select><button id="bVoice" aria-pressed="false" hidden>${_('Voice', '語音')}</button><button id="bDuo" hidden></button><button id="bCal" hidden>${_('Re-align', '重新對準')}</button><button id="bPick" ${src === 'file' ? '' : 'hidden'}>${_('Change video', '換影片')}</button><button id="bX" ${src === 'manual' ? 'hidden' : ''} aria-label="${_('Close', '關閉')}">✕</button></div>
     <div id="stage"><video id="vid" playsinline muted hidden></video><canvas id="ov"></canvas><canvas id="loupe" width="150" height="150" hidden></canvas><p id="msg" hidden></p></div>
     <div id="side"><div id="readyBox" hidden></div><div id="calBox" hidden><p id="calTxt"></p><div class="ctl"><button id="calBack"></button><button id="calOk"></button></div></div>
     <div id="runBox"><div id="score"><b class="num" id="sN">0/0</b><b class="num p" id="sP">–</b><span class="mut" id="sD"></span></div><div id="crew"></div><div id="last"></div><div class="mm"><button id="bOut">${_('Miss', '沒進')}</button><button id="bIn">${_('Make', '進')}</button></div><div class="ctl"><button id="bUndo" disabled>${_('Undo', '復原')}</button><button id="bPause">${_('Pause', '暫停')}</button><button id="bEnd">${_('Finish', '結束')}</button></div></div></div>`;
@@ -36,7 +34,7 @@ const Live = (() => {
     $('#bDuo').onclick = () => { if (!Duo.on) Duo.pair(); }; Duo.changed();
     $('#bCal').onclick = () => find(_('Re-aligning…', '重新對準中…'));
     $('#bPick').onclick = () => $('#pick').click(); $('#bX').onclick = close; if (src === 'manual') $('#bVoice').hidden = !CANVOICE || !!Coach.next;
-    $('#bVoice').onclick = voice; $('#bSnd').onclick = e => { c.sound = !c.sound; Store.saveCfg(); e.target.textContent = snd(); };
+    $('#bVoice').onclick = voice;
     const st = $('#stage'); st.onpointerdown = down; st.onpointermove = move; st.onpointerup = st.onpointercancel = () => { if (L) { L.drag = -1; $('#loupe').hidden = true; } };
     if (src !== 'file' && !L.side) Coach.begin(L); L.last = performance.now(); L.tick = setInterval(tick, 250);
     awake();
@@ -262,7 +260,7 @@ const Live = (() => {
     const R = Math.hypot(rim[1][0] - rim[0][0], rim[1][1] - rim[0][1]); L.det = { w: W, h: H, R, cx: (rim[0][0] + rim[1][0]) / 2, cy: (rim[0][1] + rim[1][1]) / 2, cam: null, lock: { dx: 0, dy: 0 }, base: [0, 0], path: null, busy: false };
     L.run_ = (L.run_ || 0) + 1; L.eng.init({ id: L.run_, fresh: L.run_ === 1 || !!L.fresh, W, H, tier: L.tier, rim, lane: L.lane && L.tier !== 'est' ? L.lane.map(px) : null, est: L.est, cam: L.cam || null, acam: L.acam || null, court: COURTS[L.s.court], web: L.web, side: L.side ? 1 : 0, net: L.side && L.net != null ? L.net : Store.cfg.net, place: SPOT.test(L.tier), men: !basic, all: L.src === 'file' ? 1 : 0 });
     L.fresh = false; L.eng.set({ pose: Pose.ready }); L.posed = Pose.ready; if (!L.s.shots.length) L.s.view = { cx: +((L.rim[0][0] + L.rim[1][0]) / 2).toFixed(4), cy: +((L.rim[0][1] + L.rim[1][1]) / 2).toFixed(4), r: +(R / W).toFixed(5), a: +L.asp.toFixed(4) };
-    L.step = 'run'; L.began = true; $('#calBox').hidden = $('#readyBox').hidden = true; $('#runBox').hidden = false; $('#bCal').hidden = false; $('#bX').hidden = true; $('#bVoice').hidden = !CANVOICE || !!L.c; scoreUI();
+    L.step = 'run'; L.began = true; $('#calBox').hidden = $('#readyBox').hidden = true; $('#runBox').hidden = false; $('#bCal').hidden = false; $('#bX').hidden = true; $('#bVoice').hidden = !CANVOICE || !Store.cfg.voice || !!L.c; scoreUI();
     L.run = true; L.pc_ = null; L.sent = null; pause(false); L.ms_ = 0; L.n = 0; if (L.reel) L.fed = feed();
     if (L.side) { $('#readyBox').hidden = $('#bX').hidden = false; return; }
     Duo.score(L);
