@@ -93,9 +93,9 @@ const Miss = (() => {
     const all = []; for (const [, a0, l0] of rough.slice(0, 45)) for (const w of ways) { yield; for (const da of [-.0167, 0, .0167]) for (const dl of [-.0167, 0, .0167]) for (const e1 of [.45, .6, .75]) for (const spin of [7, 17]) { const c = test(w, a0 + da, l0 + dl, e1, spin, .8); if (c != null) all.push([c, a0 + da, l0 + dl]); } }
     if (!all.length) return none('none');
     // 前後和左右分開看：各自有八成以上的把握，而且偏得夠多，才說出來
-    const best = all.reduce((m, q) => Math.min(m, q[0]), 1e9), S = [0, 0, 0, 0]; let sum = 0; if (best > 1.2 * obs.length) return none('odd');
-    for (const [c, a, l] of all) { const w = Math.exp(-Math.max(0, c - Math.max(best, .3 * obs.length)) / 3); sum += w; if (a < -.07) S[0] += w; if (a > .07) S[1] += w; if (l < -.07) S[2] += w; if (l > .07) S[3] += w; }
-    const p = S.map(v => v / sum), pick = i => p[i] > .8 ? 1 : p[i + 1] > .8 ? 2 : 0; return { k: pick(0) + 3 * pick(2), p };
+    const best = all.reduce((m, q) => Math.min(m, q[0]), 1e9), S = [0, 0, 0, 0]; let sum = 0, ma = 0, ml = 0, va = 0, vl = 0; if (best > 1.2 * obs.length) return none('odd');
+    for (const [c, a, l] of all) { const w = Math.exp(-Math.max(0, c - Math.max(best, .3 * obs.length)) / 3); sum += w; ma += w * a; ml += w * l; va += w * a * a; vl += w * l * l; if (a < -.07) S[0] += w; if (a > .07) S[1] += w; if (l < -.07) S[2] += w; if (l > .07) S[3] += w; }
+    const p = S.map(v => v / sum), pick = i => p[i] > .8 ? 1 : p[i + 1] > .8 ? 2 : 0; ma /= sum; ml /= sum; return { k: pick(0) + 3 * pick(2), p, at: [ma, Math.sqrt(Math.max(0, va / sum - ma * ma)), ml, Math.sqrt(Math.max(0, vl / sum - ml * ml))] };
   }
   const read = (e, d) => { const g = scan(e, d); let r; do r = g.next(); while (!r.done); return r.value; };
   return { DIR, depth, scan, read, bounce, count, habit, title };

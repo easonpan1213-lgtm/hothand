@@ -381,7 +381,7 @@ const Live = (() => {
   function spots(v) { for (const [t, p] of v) { const s = L.spots?.get(t); if (s && p) [s.x, s.y] = p.map(v => +v.toFixed(2)); } if (!L.ending) keep(); }
 
   // 沒進的原因晚一點才算好，補到那一球上
-  function why(v) { for (const [t, k] of v) { const s = L.misses?.get(t); if (s) { s.i = k; L.misses.delete(t); if (!L.ending && L.s.shots.at(-1) === s) lastUI(); } } if (!L.ending) keep(); }
+  function why(v) { for (const [t, k, a] of v) { const s = L.misses?.get(t); if (s) { s.i = k; if (a && s.x != null && L.det?.cam) try { Aim.put(s, L.det.cam, a); } catch (x) { console.warn('aim', x); } L.misses.delete(t); if (!L.ending && L.s.shots.at(-1) === s) lastUI(); } } if (!L.ending) keep(); }
 
   // ---- 運球 ----
   const at = t => +(L.src === 'file' || L.recT == null ? t : t - L.recT).toFixed(2), SPOT = /^(full|wing|spots)$/; // 這些鏡頭位置測得到站位，才分得出動作
@@ -412,6 +412,7 @@ const Live = (() => {
     if (e.pos) { s.x = +e.pos[0].toFixed(2); s.y = +e.pos[1].toFixed(2); if (e.guess) s.g = 1; }
     if (e.arc && /full|wing/.test(L.tier)) { s.a = Math.round(e.arc); s.p = +e.peak.toFixed(2); } if (e.jump != null) s.j = Math.round(e.jump * 100); if (e.drift != null) s.d = Math.round(e.drift * 100); if (mv.w) s.w = mv.w; else if (e.move != null) s.v = e.move ? 1 : 0; if (mv.n != null) s.n = mv.n;
     L.trail = e.path; L.trailB = e.base; L.trailM = s.m; L.trailT = performance.now(); add(s); who(e, s); pose(e, s); Duo.shot(L, e, s);
+    if (L.det.cam && e.pos && SPOT.test(L.tier)) { L.s.hp = 1; try { Aim.put(s, L.det.cam); } catch (x) { console.warn('aim', x); } }
     if (!s.m) (L.misses ||= new Map()).set(e.t0, s);
     if (L.tier === 'est' && !L.cam) { (L.spots ||= new Map()).set(e.t0, s); }
   }
