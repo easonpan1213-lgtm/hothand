@@ -418,12 +418,12 @@ const I = { home: '<path d="M3 11l9-8 9 8v10H3z"/>', log: '<path d="M8 6h13M8 12
 let shown = '';
 self.route = function route() {
   if (location.hash.startsWith('#j=')) Duo.invite(location.hash.slice(3));
-  const out = Cloud.gate(); document.body.classList.toggle('out', out); if (out) { document.body.classList.remove('hm'); document.documentElement.lang = _('en', 'zh-Hant'); scrollTo(0, 0); shown = 'login'; return Cloud.page(V, langSeg(), onLang); }
-  Fill.mend(); const k = location.hash.slice(1) || 'home', y = scrollY, v = views[k] && k !== 'sess' ? k : null; document.documentElement.lang = _('en', 'zh-Hant');
+  const out = Cloud.gate(); document.body.classList.toggle('out', out); if (out) { document.body.classList.remove('hm'); document.documentElement.lang = _('en', 'zh-Hant'); V.scrollTop = 0; shown = 'login'; return Cloud.page(V, langSeg(), onLang); }
+  Fill.mend(); const k = location.hash.slice(1) || 'home', y = V.scrollTop, v = views[k] && k !== 'sess' ? k : null; document.documentElement.lang = _('en', 'zh-Hant');
   $('#nav').innerHTML = [['home', _('Home', '首頁')], ['log', _('Workouts', '紀錄')], 0, ['progress', _('Progress', '進步')], ['me', _('Me', '我的')]].map(q => q ? `<a href="#${q[0]}" ${(v === 'settings' ? 'me' : v || (Who.find(k) || Form.get(k) ? 'log' : '')) === q[0] ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24">${I[q[0]]}</svg><span>${q[1]}</span></a>` : `<button id="nb"><i></i><span>${_('Start', '開始')}</span></button>`).join(''); $('#nb').onclick = start;
   document.body.classList.toggle('hm', !(k === 'demo' && Live.demoSession) && !Who.find(k) && !Form.get(k) && (v || 'home') === 'home');
   if (k === 'demo' && Live.demoSession) views.sess(Live.demoSession, true); else if (Who.find(k)) views.sess(Who.find(k)); else if (Form.get(k)) Form.views.one(V, U, Form.get(k)); else views[v || 'home']();
-  scrollTo(0, shown === k ? y : 0); shown = k; Fill.kick();
+  V.scrollTop = shown === k ? y : 0; shown = k; Fill.kick();
 };
 const route = self.route;
 addEventListener('hashchange', route);
@@ -431,7 +431,7 @@ Store.on = () => { if (!Live.on && !Form.on && !document.querySelector('dialog[o
 $('#bak').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) restore(f); };
 $('#pick').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) Live.file(f); };
 const tip = $('#tip'), showTip = e => { const t = e.target.closest?.('[data-tip]'); tip.hidden = !t; if (t) { tip.textContent = t.dataset.tip; const w = tip.offsetWidth / 2 + 6; tip.style.left = Math.max(w, Math.min(innerWidth - w, e.clientX)) + 'px'; tip.style.top = e.clientY + 'px'; } };
-addEventListener('pointermove', showTip); addEventListener('pointerdown', showTip); addEventListener('scroll', () => tip.hidden = true, { passive: true });
+addEventListener('pointermove', showTip); addEventListener('pointerdown', showTip); addEventListener('scroll', () => tip.hidden = true, { passive: true, capture: true });
 route(); Cloud.begin(); if (self.claude?.use) Store.sync();
 else { navigator.storage?.persist?.().catch(() => {}); if (location.protocol === 'https:' || location.hostname === 'localhost') navigator.serviceWorker?.register('sw.js').catch(e => console.warn('sw', e)); }
 }
