@@ -160,7 +160,7 @@ const Fill = (() => {
     try {
       const bad = JSON.parse(localStorage.getItem(KEY) || 'null'); if (bad) { localStorage.removeItem(KEY); const q = Store.all[bad[0]]?.shots.find(z => z.t === bad[1]); if (q && !q.fm) { q.fm = {}; Store.keep(); } } // 上次補到這球時網頁被關掉：跳過它，免得一直卡在同一球
       for (;;) {
-        await idle(); mend(); const f = Form.list().find(oldForm); if (f) { try { await form(f); } catch (e) { console.warn('fill', e); skip.add(f.id); } if (!f.six) await nap(1500); continue; }
+        await idle(); mend(); const u = Object.values(Store.all).find(s => Aim.want(s) && !skip.has('a' + s.id)); if (u) { try { if (!await Aim.old(u, () => still() && Store.all[u.id] === u)) { await nap(500); continue; } Store.save(u); if (location.hash.slice(1).split('~')[0] === u.id) Store.on(); } catch (e) { console.warn('aim', e); skip.add('a' + u.id); } continue; } const f = Form.list().find(oldForm); if (f) { try { await form(f); } catch (e) { console.warn('fill', e); skip.add(f.id); } if (!f.six) await nap(1500); continue; }
         for (const id in why) if (why[id] === 'none' && await Clips.has(id)) { delete why[id]; skip.delete('c' + id); } const here = location.hash.slice(1).split('~')[0], c = Object.values(Store.all).filter(wantCrew).sort((a, b) => (b.id === here) - (a.id === here) || b.start - a.start)[0]; if (c) { try { await crew(c); } catch (e) { console.warn('crew', e); skip.add('c' + c.id); } await nap(300); continue; } // 正在看的那次先補
         const s = Object.values(Store.all).filter(want).sort((a, b) => b.start - a.start)[0]; if (!s) break; try { await workout(s); } catch (e) { console.warn('fill', e); skip.add(s.id); }
       }

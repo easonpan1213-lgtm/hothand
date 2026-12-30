@@ -31,7 +31,7 @@ const Engine = (() => {
     // 沒進的原因也分段算。算不出來或出錯都不能影響記錄
     reason(ms) {
       const a = performance.now(), out = []; let q;
-      while ((q = this.whys[0]) && performance.now() - a < ms) try { const r = q.g.next(); if (r.done) { this.whys.shift(); if (r.value) out.push([q.t0, r.value.k]); } } catch (e) { console.warn('miss', e); this.whys.shift(); }
+      while ((q = this.whys[0]) && performance.now() - a < ms) try { const r = q.g.next(); if (r.done) { this.whys.shift(); if (r.value) out.push([q.t0, r.value.k, r.value.at]); } } catch (e) { console.warn('miss', e); this.whys.shift(); }
       return out.length ? out : undefined;
     }
     // 出手附近的人像小圖（最多兩個人），從正在分析的這一格裁，位置才對得上
