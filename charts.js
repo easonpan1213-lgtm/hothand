@@ -69,6 +69,31 @@ function missSVG(c) {
   return `<svg class="why" viewBox="0 0 420 350" role="img" aria-label="${_('Where misses went', '沒進的球偏到哪裡')}: ${[2, 1, 3, 4].map(k => _(...Miss.DIR[k]) + ' ' + c.n[k]).join(', ')}"><path class="bk" d="M${X - 74} 18H${X + 74}"/><circle class="hp" cx="${X}" cy="${Y}" r="34"/>${part(2, 0, X, 44, 'middle')}${part(4, q, X + r1 + 12, Y + 6, 'start')}${part(1, 2 * q, X, Y + r1 + 24, 'middle')}${part(3, -q, X - r1 - 12, Y + 6, 'end')}<text x="${X}" y="346" class="u">${_('You shoot from here', '你從這邊投')}</text></svg>`;
 }
 
+// 球落在框的哪裡：從正上方看，投籃的人在下方。左右是量到的；前後只有一部分沒進的球推得出來，其他的不假裝知道
+function aimSVG(shots) {
+  const a = Aim.seen(shots), K = 4.6, X = 240, Y = 214, W = 480, r = a.length > 160 ? 4 : a.length > 80 ? 5 : 6.5, px = v => X + Math.max(-47, Math.min(47, v)) * K, T = 466, H0 = 640, bw = W / 6;
+  // 同一個左右位置有好幾球就上下排開，不要疊在一起
+  const swarm = (list, y0, lim) => { const put = []; return list.sort((p, q) => Math.abs(p.lr) - Math.abs(q.lr)).map(q => { const x = px(q.lr); let y = y0; for (let i = 0; i < 80; i++) { const d = Math.ceil(i / 2) * r * .55 * (i % 2 ? -1 : 1); if (Math.abs(d) > lim) break; y = y0 + d; if (!put.some(o => Math.hypot(o[0] - x, o[1] - y) < 2 * r + .8)) break; } put.push([x, y]); return [x, y, q]; }); };
+  const dot = ([x, y, q]) => `<circle class="${q.m ? 'in' : 'out'}" cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${q.m ? r : r - .8}"/>`, side = v => Math.abs(v) < 1 ? _('centre', '正中間') : v < 0 ? _(`${-v} cm left`, `偏左 ${-v} 公分`) : _(`${v} cm right`, `偏右 ${v} 公分`);
+  const mk = swarm(a.filter(q => q.m), Y, 100), fb = a.filter(q => !q.m && q.fb != null).map(q => [px(q.lr), Y - Math.max(-38, Math.min(36, q.fb)) * K, q]), un = swarm(a.filter(q => !q.m && q.fb == null), 428, 26);
+  const b = Aim.bins(shots), low = Aim.weak(b), names = [_('Left 12+', '左 12+'), '12–6', '6–0', '0–6', '6–12', _('Right 12+', '右 12+')], P = 78;
+  let o = `<svg class="aim" viewBox="0 0 ${W} ${H0}" role="img" aria-label="${_('Where the ball reached the rim', '球落在框的哪裡')}"><rect class="b" x="${X - 6 * K}" y="30" width="${12 * K}" height="428"/><path class="bk" d="M${X - 90} 34H${X + 90}"/><circle class="hp" cx="${X}" cy="${Y}" r="${22.9 * K}"/><text x="${W - 4}" y="40" text-anchor="end">${_('Long', '太長')}</text><text x="${W - 4}" y="382" text-anchor="end">${_('Short', '太短')}</text><text x="4" y="${Y + 6}">${_('Left', '偏左')}</text><text x="${W - 4}" y="${Y + 6}" text-anchor="end">${_('Right', '偏右')}</text>`;
+  o += [...fb, ...mk].map(dot).join('');
+  if (un.length) o += `<path class="cut" d="M0 394H${W}"/><text x="4" y="458">${_('Depth unknown', '前後不明')}</text>` + un.map(dot).join(''); o += `<path class="ax" d="M0 ${T + 130}H${W}"/>`;
+  b.forEach((q, i) => { const p = q.n ? q.m / q.n : 0, h1 = Math.max(q.n ? 3 : 0, p * P), x = i * bw; o += `${q.n ? `<rect class="${i === low ? 'lo' : 'br'}" x="${x + 3}" y="${T + 130 - h1}" width="${bw - 6}" height="${h1}"/><text class="n" x="${x + bw / 2}" y="${T + 122 - h1}" text-anchor="middle">${pct(q.m, q.n)}</text>` : ''}<text x="${x + bw / 2}" y="${T + 151}" text-anchor="middle">${names[i]}</text><text x="${x + bw / 2}" y="${T + 171}" text-anchor="middle">${q.n ? q.m + '/' + q.n : '–'}</text><rect class="hit" x="${x}" y="${T + 24}" width="${bw}" height="150" data-tip="${q.m}/${q.n}"/>`; });
+  return o + '</svg>';
+}
+// 命中率走勢：每一點是最近 k 球
+function rollSVG(R) {
+  const w = 720, N = innerWidth < 560, H = N ? 330 : 260, L = N ? 66 : 46, E = N ? 66 : 52, v = R.p.map(p => p.v), lo = Math.max(0, Math.floor((Math.min(...v) - 5) / 20) * 20), hi = Math.min(100, Math.ceil((Math.max(...v) + 5) / 20) * 20), n = R.p.at(-1).i, i0 = R.p[0].i, x = i => L + 8 + (i - i0) * (w - L - E - 8) / Math.max(1, n - i0), y = v => 44 + (H - 84) * (1 - (v - lo) / (hi - lo));
+  let o = `<svg class="ch roll" viewBox="0 0 ${w} ${H}" role="img" aria-label="${_('Accuracy trend', '命中率走勢')}">`; for (let g = lo; g <= hi; g += 20) o += `<path class="gd" d="M${L} ${y(g)}H${w - E + 8}"/><text x="${L - 6}" y="${y(g) + 5}" text-anchor="end">${g}%</text>`;
+  if (R.at && R.at.i >= i0) { const X = x(R.at.i), s = R.at.b > R.at.a ? _(`Better after shot ${R.at.i}`, `第 ${R.at.i} 球之後變準`) : _(`Lower after shot ${R.at.i}`, `第 ${R.at.i} 球之後變低`), left = X > w / 2; o += `<path class="mk" d="M${X} 12V${H - 40}"/><text class="ml" x="${X + (left ? -9 : 9)}" y="26" text-anchor="${left ? 'end' : 'start'}">${s}</text>`; }
+  o += `<path class="li" d="${R.p.map((p, i) => (i ? 'L' : 'M') + x(p.i).toFixed(1) + ' ' + y(p.v).toFixed(1)).join('')}"/>`; const l = R.p.at(-1); o += `<circle class="pt" cx="${x(l.i)}" cy="${y(l.v)}" r="6"/>`;
+  const at = [0, .25, .5, .75, 1].map(f => Math.round(i0 + (n - i0) * f)); for (const i of new Set(at)) o += `<text x="${x(i)}" y="${H - 12}" text-anchor="middle">${i}</text>`;
+  const bw = (w - L - E) / R.p.length; for (const p of R.p) o += `<rect class="hit" x="${x(p.i) - bw / 2}" y="0" width="${bw}" height="${H}" data-tip="${_(`Shots ${p.i - R.k + 1}–${p.i}`, `第 ${p.i - R.k + 1}–${p.i} 球`)}　${Math.round(p.v)}%"/>`;
+  return o + `<text class="end" x="${x(l.i) + 11}" y="${y(l.v) + 6}">${Math.round(l.v)}%</text></svg>`;
+}
+
 // 從鏡頭看過去的飛行軌跡，籃框為中心，單位是籃框寬度的 1/100
 function arcsSVG(shots) {
   const w = 720, H = 400, a = shots.filter(s => s.l && s.l.length > 11);
