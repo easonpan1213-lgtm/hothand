@@ -55,6 +55,7 @@ const Report = (() => {
       chart(_('Heat zones', '熱區'), d.maps[1], [[_('Hot', '手感熱'), css('--hot')], [_('Average', '普通'), css('--avg')], [_('Cold', '待加強'), css('--cold')]]);
       y += 44; cols(d.split, 88);
     }
+    if (d.run) { head(_('Movement map', '跑動圖')); inCard(() => { svg(d.run.svg, PAD + 32, IN - 64); key([[_('Make', '命中'), '#ff6b30'], [_('Miss', '沒進'), '#cdd5e0']]); y += 16; para(d.run.line, PAD + 32, IN - 64, 34, { weight: 700 }); y += 8; para(d.run.note, PAD + 32, IN - 64, 26, { col: mut }); }); }
     if (d.aim) { head(_('Where the ball reached the rim', '球落在框的哪裡')); inCard(() => { svg(d.aim.svg, PAD + 132, IN - 264); key([[_('Make', '命中'), '#ff6b30', 'o'], [_('Miss, hollow', '沒進（空心）'), '#e6ebf1', 'o']]); y += 16; if (d.aim.line) { para(d.aim.line, PAD + 32, IN - 64, 34, { weight: 700 }); y += 8; } for (const t of d.aim.notes) para(t, PAD + 32, IN - 64, 26, { col: mut }); }); }
     if (d.roll) { head(_('Accuracy trend', '命中率走勢')); inCard(() => { svg(d.roll.svg, PAD + 32, IN - 64); y += 10; para(_(`Each point is the last ${d.roll.k} shots.`, `每點為最近 ${d.roll.k} 球。`), PAD + 32, IN - 64, 28, { col: mut }); }); }
     if (d.why) { head(_('Why shots missed', '沒進的原因')); inCard(() => { const y0 = y, x = PAD + 32, w = 430; svg(d.why.svg, x, w, 24); const y1 = y; y = y0 + 16; para(d.why.line, x + w + 40, IN - 64 - w - 40, 34, { weight: 700 }); y += 12; for (const t of d.why.tips) para(t, x + w + 40, IN - 64 - w - 40, 30); y += 12; para(d.why.known, x + w + 40, IN - 64 - w - 40, 28, { col: mut }); y = Math.max(y, y1); }); }
