@@ -21,10 +21,11 @@ const Engine = (() => {
     }
     state() { const d = this.det, { dx, dy } = d.lock || { dx: 0, dy: 0 }; return { R: d.R, cx: d.cx, cy: d.cy, cam: d.cam || null, lock: { dx, dy }, base: d.base.slice(), busy: !!d.shot }; }
     pack(e) {
+      let run = null; if (this.m.place && !this.m.side) try { run = this.mv.run(e); } catch (x) { console.warn('run', x); } // 跑動路線算不出來不能影響記錄
       const { det, m } = this, mv = m.side ? null : this.mv.shot(e, m.place); if (m.tier === 'est' && !m.cam && [4, 8, 14, 24, 40].includes(det.seen.length)) this.tune = det.tune();
       if (!e.made && det.cam && !m.side && m.tier !== 'est' && self.Miss) this.whys.push({ t0: e.t0, g: Miss.scan(e, { cam: det.cam, w: det.w, h: det.h, R: det.R, cx: det.cx, cy: det.cy }) });
       let look = null; if (!m.side) try { look = this.mv.look(e); } catch (x) { console.warn('look', x); } // 認不出人不能影響記錄
-      return { ...e, look, path: e.path.map(({ x, y, t, d }) => ({ x, y, t, d })), mv: mv && { n: mv.n, w: mv.w } };
+      return { ...e, look, run, path: e.path.map(({ x, y, t, d }) => ({ x, y, t, d })), mv: mv && { n: mv.n, w: mv.w } };
     }
     // 推估站位的修正分段做，不擋住後面的影格
     step(ms) { const a = performance.now(); let r; do r = this.tune.next(); while (!r.done && performance.now() - a < ms); if (r.done) { this.tune = null; return r.value; } }
@@ -112,7 +113,7 @@ const Engine = (() => {
     if (self.name === 'line') {
       importScripts('vision.js'); self.onmessage = ({ data: { id, px, W, H, o } }) => { let r = null; try { const f = Vision.findHoop(px, W, H); r = f?.sure ? { f, a: Vision.pickCourt(px, W, H, f.rim, o) } : null; } catch (e) { console.warn('line', e); } self.postMessage({ id, o: r }); };
     } else if (self.name === 'scan') {
-      importScripts('vision.js', 'moves.js'); try { importScripts('miss.js'); } catch (e) { console.warn('miss', e); } const core = new Core();
+      importScripts('vision.js', 'run.js', 'moves.js'); try { importScripts('miss.js'); } catch (e) { console.warn('miss', e); } const core = new Core();
       const on = ({ data: d }) => {
         if (d.k === 'init') core.init(d.m); else if (d.k === 'set') core.set(d.m); else if (d.k === 'end') self.postMessage({ k: 'end', o: core.det ? core.end() : null });
         else { const o = core.frame(new Uint8ClampedArray(d.b), d.t); o.ms = Math.max(o.ms, d.ms); self.postMessage({ k: 'got', o }, bufs(o)); }

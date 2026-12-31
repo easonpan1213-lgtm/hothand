@@ -17,8 +17,8 @@ const Moves = (() => {
       const { det, F } = this, now = det.people.at(-1); if (now?.t !== t) return false;
       if (F.length && (t - F.at(-1).t > .6 || t <= F.at(-1).t)) { F.length = 0; this.at = null; }
       const men = now.p.filter(p => p.y1 < det.h - 2).map(p => ({ x: p.fx, x0: p.x0, x1: p.x1, y0: p.y0, y1: p.y1, m: this.scale(p, t) })), c = [];
-      this.way.push({ t, men: men.map(p => ({ x: p.x, y: p.y1, m: p.m, s: this.shirt(px, p), cut: p.y1 + (det.lock?.dy || 0) > det.h - 6 })) }); // s：衣服顏色，cut：腳在畫面外，站的位置不準
-      while (this.way[0].t < t - 16) this.way.shift();
+      this.way.push({ t, men: men.map(p => ({ x: p.x, y: p.y1, m: p.m, s: this.shirt(px, p), g: det.H ? Vision.project(det.H, p.x, p.y1) : null, cut: p.y1 + (det.lock?.dy || 0) > det.h - 6 })) }); // s：衣服顏色，g：站在球場的哪裡，cut：腳在畫面外，站的位置不準
+      while (this.way[0].t < t - 32) this.way.shift();
       this.shoot(px, now, t);
       const fly = det.shot?.path.at(-1); if (fly?.t === t) this.learn(this.tint(px, fly));
       // 每顆候選球記下是誰腳邊的 (bx)、腳底多高 (f)、那裡每公尺幾像素 (m)、旁邊有沒有認出人 (p)
@@ -180,19 +180,36 @@ const Moves = (() => {
       const ok = new Set(); for (const q of h) { const run = [q]; for (const p of h) if (p.t > run.at(-1).t && this.pair(run.at(-1), p)) run.push(p); if (run.length > 7) run.forEach(p => ok.add(p)); }
       return h.filter(q => ok.has(q)).map(q => q.t);
     }
-    // 出手的人之前在哪裡：從出手往回一格一格跟，最多 14 秒。跟丟就停
-    trail(t0, x, y, m) {
+    // 出手的人之前在哪裡：從出手往回一格一格跟，最多 max 秒。跟丟就停
+    trail(t0, x, y, m, max = 14) {
       const out = []; let t = t0, v = 0, s = null;
       for (let i = this.way.length - 1; i >= 0; i--) {
-        const f = this.way[i]; if (f.t > t0 + .05) continue; const dt = Math.max(.03, t - f.t); if (dt > (s ? 3 : .8) || t0 - f.t > 14) break; let b = null, d = .3 + Math.max(Math.min(1.2, 3.5 * dt), 1.4 * dt); // 被別人擋住幾秒也接得回來
+        const f = this.way[i]; if (f.t > t0 + .05) continue; const dt = Math.max(.03, t - f.t); if (dt > (s ? 3 : .8) || t0 - f.t > max) break; let b = null, d = .3 + Math.max(Math.min(1.2, 3.5 * dt), 1.4 * dt); // 被別人擋住幾秒也接得回來
         for (const q of f.men) {
           const far = s && q.s ? Math.hypot(...s.map((c, i) => c - q.s[i])) : 0; if (far > .3 || dt > .8 && (far > .15 || !q.s)) continue; // far：衣服顏色差多少
           const e = Math.hypot(q.x - x + v * dt * .7, (q.y - y) * .6) / m + Math.max(0, far - .1) * 3, k = q.m / m;
           if (e < d && (out.length && !(s && q.s && far < .1) ? k < 1.5 && k > .67 : k < 2.1 && k > .48)) { d = e; b = q; } // 衣服一樣時，框突然變大變小沒關係
         }
-        if (!b) continue; if (out.length) v = .8 * v + .2 * (x - b.x) / dt; ({ x, y } = b); m = !out.length ? b.m : b.m / m < 1.5 && m / b.m < 1.5 ? .85 * m + .15 * b.m : m; t = f.t; if (b.s) s = s ? s.map((c, i) => .95 * c + .05 * b.s[i]) : b.s; out.push({ t, x, y, m, cut: b.cut });
+        if (!b) continue; if (out.length) v = .8 * v + .2 * (x - b.x) / dt; ({ x, y } = b); m = !out.length ? b.m : b.m / m < 1.5 && m / b.m < 1.5 ? .85 * m + .15 * b.m : m; t = f.t; if (b.s) s = s ? s.map((c, i) => .95 * c + .05 * b.s[i]) : b.s; out.push({ t, x, y, m, g: b.g, cut: b.cut });
       }
       return out.reverse();
+    }
+    // 投籃的人起跳前在哪一格的哪裡。出手那一刻手舉高、腳離地，身高和衣服顏色都看不準，所以從起跳前開始跟
+    stood(e) {
+      const F = this.way.filter(f => f.t <= e.t0 + .04 && f.t > e.t0 - 1.1); let p = null;
+      if (e.box) { p = { x: e.box.fx, y: e.box.y1, m: this.scale(e.box, e.t0), t: e.t0 }; for (const f of [...F].reverse()) { if (f.t < e.t0 - .6 && p.s) break; let b = null, d = .3 + 5 * (p.t - f.t); for (const q of f.men) { const r = Math.hypot(q.x - p.x, q.y - p.y) / p.m; if (r < d) { d = r; b = q; } } if (b) p = { x: b.x, y: b.y, m: b.m, s: b.s, t: f.t }; } return p.t < e.t0 - .3 ? p : null; }
+      // 只從球的軌跡知道在哪裡投的：那裡剛好只站一個人才算
+      for (const f of F.reverse()) { if (f.t > e.t0 - .45) continue; const far = q => q.g ? Math.hypot(q.g[0] - e.pos[0], q.g[1] - e.pos[1]) : 9, c = f.men.filter(q => !q.cut && far(q) < 2.2); if (c.length > 1) return null; if (c.length && far(c[0]) < 1.4) return { ...c[0], t: f.t }; } return null;
+    }
+    // 跑動圖：這一球出手前跑過的路線，最多往回 30 秒。格式見 run.js。跟丟、腳在畫面外、位置忽然跳很遠的都不畫，不猜
+    run(e) {
+      if (!e.pos || !this.det.H) return null; const at = this.stood(e); if (!at) return null; const way = this.trail(at.t, at.x, at.y, at.m, 30), P = [[0, ...e.pos]], S = .25; let skip = 0;
+      for (let i = 2; i * S <= 30; i++) { // 每 .25 秒一個點。最後半秒已經起跳，用出手的位置代替
+        const u = i * S, a = way.filter(q => !q.cut && q.g && Math.abs(e.t0 - q.t - u) < .2).map(q => q.g); if (a.length < 2) continue;
+        const x = med(a.map(q => q[0])), y = med(a.map(q => q[1])), [t, X, Y] = P.at(-1), d = Math.hypot(x - X, y - Y); if (u - t > 1.3 && d > 1.5) break; // 不見了一陣子又在別的地方出現：可能是別人，更早的都不畫
+        if (Math.abs(x) > 9 || y < -2.5 || y > 14 || d > .8 + 7 * (u - t)) { if (++skip > 5) break; continue; } skip = 0; P.push([u, x, y]); // 人跑不了這麼快：看錯人或抖動
+      }
+      return P.length > 3 ? Run.pack(P) : null;
     }
     // 腳踩在球場的哪裡（公尺，以籃框為原點）。沒對準球場線時用人和籃框的大小估遠近
     floor(q) {
